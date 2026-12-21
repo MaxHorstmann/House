@@ -162,6 +162,11 @@
             invulnerableFrames: 120,
             crookSpeed: 0.45,
             crookSpeedPerRound: 0.12,
+            sharkDelay: 240,       // Frames before the shark first comes out of its hiding place
+            sharkRestFrames: 180,  // Frames the shark hides after catching a kid
+            sharkSpeed: 0.35,      // px per frame while chasing
+            sharkSpeedPerRound: 0.08,
+            sharkRetreatSpeed: 1.5,
             dripWait: [100, 220],  // Random frames between drops from one leaky pipe
             dripFormFrames: 30,
             dripGravity: 0.12,
@@ -185,12 +190,12 @@
         //   'H' ladder     'W' leaky pipe  'o' window     'f' picture     'e'/'E' exit door (top/bottom)
         //   'G' gate (open while any plate is pressed)    'p' pressure plate
         //   'D' locked door (opened with a key)           'K' key        '$' coin
-        //   'C' crook      '1'/'2' kid start positions
+        //   'C' crook      'S' shark hideout  '1'/'2' kid start positions
         const LEVELS = [
             {
                 name: 'THE OLD HOUSE',
                 map: [
-                    '   #                                #   ',
+                    '   #     S                          #   ',
                     '   #    ###                         #   ',
                     '   #    ###   1  2                  #   ',
                     '   ===========W===========W======H===   ',
@@ -305,6 +310,23 @@
             { h: C.red, c: C.yellow, s: C.lightred, e: C.black, b: C.lightblue, n: C.orange },
             { h: C.green, c: C.cyan, s: C.lightred, e: C.black, b: C.lightblue, n: C.orange }
         ];
+        // 24 x 13, facing right: a shark in a tutu
+        const SHARK = [
+            '............g...........',
+            '...........gg...........',
+            '..........ggg...........',
+            'g......p.pgggggg........',
+            'gg....pPpPggggggggg.....',
+            'ggg...ppppgggggggggggg..',
+            'gggggppppPgggggggggkggg.',
+            'gggggPpppPgggggggggggggg',
+            'ggg..ppppPwwwwwwwkwkwkw.',
+            'gg...pPpppwwwwwwwwwwww..',
+            'g...pppPpppPwwwwwwww....',
+            '...pPpppPpppP...........',
+            '....p.p.p.p.p...........'
+        ];
+        const SHARK_COLORS = { g: C.grey, w: C.white, k: C.black, p: C.lightred, P: C.purple };
         const CROOK_COLORS = { d: C.darkgrey, s: C.lightred, e: C.black, g: C.grey, p: C.purple, o: C.brown, n: C.orange };
 
         // 5x7 font, one byte per column, bit 0 = top row
@@ -354,6 +376,7 @@
             kids: [],
             active: 0,
             crooks: [],
+            shark: null,
             coins: [],
             keys: [],       // Keys lying in the level
             keysHeld: 0,    // Keys carried by the kids (shared)
@@ -421,6 +444,7 @@
             game.grid = level.map.map(row => row.split(''));
             game.kids = [];
             game.crooks = [];
+            game.shark = null;
             game.coins = [];
             game.keys = [];
             game.keysHeld = 0;
@@ -442,13 +466,16 @@
                         game.keys.push({ x: x, y: y + 2, w: 8, h: 5 });
                     } else if (ch === 'C') {
                         game.crooks.push({ x: x + 1, y: y + TILE - 14, w: 6, h: 14, dir: -1, anim: 0 });
+                    } else if (ch === 'S') {
+                        const home = { x: x + TILE / 2, y: y + TILE / 2 };
+                        game.shark = { home, x: home.x, y: home.y, state: 'hidden', t: CONFIG.sharkDelay, face: 1, swim: 0 };
                     } else if (ch === 'p') {
                         game.plates.push({ c, r, pressed: false });
                     } else if (ch === 'W') {
                         game.drips.push({ x: x + 3, top: y + TILE, state: 'wait', t: randomDripWait(), y: 0, vy: 0 });
                     }
                     // Entities sit on the background of the tile to their left
-                    if ('12$KCp'.includes(ch)) {
+                    if ('12$KCSp'.includes(ch)) {
                         const left = game.grid[r][c - 1];
                         game.grid[r][c] = left === ' ' ? ' ' : '.';
                     }
@@ -520,6 +547,7 @@
             die: () => tone(700, 60, 0.7, 'sawtooth', 0.07),
             exit: () => tone(400, 900, 0.3, 'triangle', 0.1),
             swap: () => tone(600, 600, 0.04, 'square', 0.04),
+            shark: () => [82, 87, 82, 87].forEach((f, i) => tone(f, f, 0.2, 'triangle', 0.15, i * 0.25)),
             complete: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'square', 0.06, i * 0.15))
         };
 
@@ -548,6 +576,7 @@
             updatePlates();
             updateGate();
             game.crooks.forEach(updateCrook);
+            if (game.shark) updateShark(game.shark);
             game.drips.forEach(updateDrip);
             collectItems();
 
@@ -761,6 +790,62 @@
             game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
         }
 
+        // The shark swims through walls and floors after the kid you control
+        function updateShark(shark) {
+            shark.swim++;
+            if (shark.state === 'hidden') {
+                if (--shark.t <= 0) {
+                    shark.state = 'chase';
+                    sfx.shark();
+                }
+                return;
+            }
+            if (shark.state === 'retreat') {
+                if (swimTowards(shark, shark.home.x, shark.home.y, CONFIG.sharkRetreatSpeed)) {
+                    shark.state = 'hidden';
+                    shark.t = CONFIG.sharkRestFrames;
+                }
+                return;
+            }
+            const active = game.kids[game.active];
+            const target = isAlive(active) ? active : game.kids.find(isAlive);
+            if (!target) return;
+            const speed = CONFIG.sharkSpeed + CONFIG.sharkSpeedPerRound * (game.round - 1);
+            swimTowards(shark, target.x + target.w / 2, target.y + target.h / 2, speed);
+            const body = sharkBody(shark);
+            for (const kid of game.kids) {
+                if (!rectsOverlap(kid, body)) continue;
+                killKid(kid);
+                if (kid.dead > 0) {
+                    shark.state = 'retreat';
+                    break;
+                }
+            }
+        }
+
+        // Returns true once the shark has arrived
+        function swimTowards(shark, tx, ty, speed) {
+            const dx = tx - shark.x, dy = ty - shark.y;
+            const dist = Math.hypot(dx, dy);
+            if (Math.abs(dx) > 1) shark.face = Math.sign(dx);
+            if (dist <= speed) {
+                shark.x = tx;
+                shark.y = ty;
+                return true;
+            }
+            shark.x += dx / dist * speed;
+            shark.y += dy / dist * speed;
+            return false;
+        }
+
+        function sharkBody(shark) {
+            return { x: shark.x - 10, y: shark.y - 3 + sharkBob(shark), w: 20, h: 8 };
+        }
+
+        function sharkBob(shark) {
+            return Math.round(Math.sin(shark.swim / 12) * 2);
+        }
+
         function updateDrip(drip) {
             if (drip.state === 'wait') {
                 if (--drip.t <= 0) {
@@ -863,13 +948,13 @@
             drawText(ctx, text, Math.round((SCREEN_W - textWidth(text, scale)) / 2), y, color, scale);
         }
 
-        function drawSprite(sprite, colors, x, y, flip = false, flipY = false) {
+        function drawSprite(sprite, colors, x, y, flip = false, flipY = false, width = 8) {
             x = Math.round(x);
             y = Math.round(y);
             for (let row = 0; row < sprite.length; row++) {
                 const line = sprite[flipY ? sprite.length - 1 - row : row];
-                for (let col = 0; col < 8; col++) {
-                    const ch = line[flip ? 7 - col : col];
+                for (let col = 0; col < width; col++) {
+                    const ch = line[flip ? width - 1 - col : col];
                     if (ch === '.' || !ch) continue;
                     ctx.fillStyle = colors[ch];
                     ctx.fillRect(x + col, y + row, 1, 1);
@@ -1032,6 +1117,8 @@
                 drawSprite(sprite, CROOK_COLORS, crook.x - 1, crook.y, crook.dir < 0);
             });
             game.kids.forEach(drawKid);
+            const shark = game.shark;
+            if (shark && shark.state !== 'hidden') drawSprite(SHARK, SHARK_COLORS, shark.x - 12, shark.y - 7 + sharkBob(shark), shark.face < 0, false, 24);
             ctx.restore();
             drawHud();
             drawOverlay();
@@ -1186,13 +1273,14 @@
             const blink = Math.floor(game.frame / 30) % 2 === 0;
             const startText = isTouch ? 'TAP TO START' : 'PRESS SPACE TO START';
             if (game.state === 'title') {
-                drawPanel(48, 112);
-                drawCentered('HOUSE', 58, C.lightblue, 4);
-                drawCentered('GET BOTH KIDS OUT', 94, C.white);
-                drawCentered('OF THE HOUSE!', 104, C.white);
-                drawCentered('ONE KID CAN HOLD A GATE', 120, C.lightgrey);
-                drawCentered('OPEN FOR THE OTHER.', 130, C.lightgrey);
-                if (blink) drawCentered(startText, 146, C.yellow);
+                drawPanel(40, 130);
+                drawCentered('HOUSE', 50, C.lightblue, 4);
+                drawCentered('GET BOTH KIDS OUT', 86, C.white);
+                drawCentered('OF THE HOUSE!', 96, C.white);
+                drawCentered('ONE KID CAN HOLD A GATE', 112, C.lightgrey);
+                drawCentered('OPEN FOR THE OTHER.', 122, C.lightgrey);
+                drawCentered('BEWARE THE SHARK IN A TUTU!', 138, C.lightred);
+                if (blink) drawCentered(startText, 154, C.yellow);
             } else if (game.state === 'play' && game.timer > 0) {
                 drawPanel(76, 44);
                 drawCentered(`ROUND ${game.round}`, 84, C.yellow);
