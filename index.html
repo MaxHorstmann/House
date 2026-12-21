@@ -197,6 +197,13 @@
             chandelierReach: 16,   // A kid this close (horizontally) below a chandelier sets it shaking
             chandelierShakeFrames: 24,
             chandelierRespawn: [600, 900],
+            crumbleFrames: 40,     // A crumbling floorboard holds this long once stepped on
+            crumbleRespawn: 360,
+            fireEvery: [180, 300], // Frames between fireballs from one fireplace
+            fireSpeed: 1.1,
+            fireSpeedPerRound: 0.1,
+            fireBounce: 2.6,
+            fireLife: 420,
             spiderWait: [90, 180], // Frames a spider rests at the top or bottom of its thread
             spiderDropSpeed: 2,
             spiderClimbSpeed: 0.4,
@@ -234,6 +241,8 @@
         //   'b' barrel rack (rolls barrels towards the middle of the house; they fall through holes)
         //   'V' steam vent (part of a floor; hisses, then blows scalding steam)   'U' ghost
         //   'J' spring (part of a floor; bounces kids up)   'X' chandelier (drops on kids below)
+        //   'Z' crumbling floorboard (falls away soon after a kid steps on it, grows back later)
+        //   'F' fireplace (spits bouncing fireballs towards the middle of the house)
         // Plates open the nearest gate; any key opens any locked door.
         const LEVELS = [
             {
@@ -599,6 +608,74 @@
                     '%%%#..E.......$.....D.....$......H..#%%%',
                     '%%%==================================%%%'
                 ]
+            },
+            {
+                name: 'FIRE AND ROT',
+                map: [
+                    '   #     S                          #   ',
+                    '   #    ###                         #   ',
+                    '   #    ###   1  2                  #   ',
+                    '   ===========================H======   ',
+                    '   #..........................H.....#   ',
+                    '   #..$.....o............o....H.....#   ',
+                    '   #..........................H.....#   ',
+                    '   #.............$........$...H....F#   ',
+                    '   =====H======W====ZZZ==============   ',
+                    '   #....H...........G....X..........#   ',
+                    '   #.$..H.....o.....G............o..#   ',
+                    '   #....H...........G...............#   ',
+                    '   #....H..p....$...G........p......#   ',
+                    '   =============================H====   ',
+                    '   #............................H...#   ',
+                    '   #......o.U...............o...H...#   ',
+                    '   #............................H...#   ',
+                    '   #...............$........$...H...#   ',
+                    '   ====H========V=====ZZZZ=W=========   ',
+                    '   #...H............................#   ',
+                    '   #...H....o...........o........$..#   ',
+                    '   #...H............................#   ',
+                    '   #F..H........^^....$.............#   ',
+                    '   ===========================H======   ',
+                    '   #..............X...........H.....#   ',
+                    '   #...........o...........o..H...$.#   ',
+                    '   #..........................H.....#   ',
+                    '   #........K...$.......r.....H.....#   ',
+                    '   =======L==>>>>>>>>>===============   ',
+                    '   #.....L..........................#   ',
+                    '   #....L.o....B............o....$..#   ',
+                    '   #...L............................#   ',
+                    '   #..L..............$..............#   ',
+                    '   =========ZZZ===V=====H=====W======   ',
+                    '   #....................H...........#   ',
+                    '   #.........o..........H....o......#   ',
+                    '   #....................H...........#   ',
+                    '   #......$.....$.......H..........F#   ',
+                    '   ===H==============================   ',
+                    '   #..H..............X...A..........#   ',
+                    '   #..H...o....................o....#   ',
+                    '   #..H.............................#   ',
+                    '   #..H............$.............$..#   ',
+                    '   ===========ZZZZ==========H========   ',
+                    '   #........................H.......#   ',
+                    '   #........o.........U...o.H.......#   ',
+                    '   #........................H.......#   ',
+                    '   #.......r........$.......H....$..#   ',
+                    '   ====H=======TT=======W============   ',
+                    '   #...H............................#   ',
+                    '   #...H....o................o....$.#   ',
+                    '   #...H............................#   ',
+                    '   #F..H..........^^...$............#   ',
+                    '   =======================V=====H====   ',
+                    '   #....................X.......H...#   ',
+                    '   #.......o................o...H...#   ',
+                    '   #............................H...#   ',
+                    '   #......$....C....$...........H...#   ',
+                    'ggg===H==============================ggg',
+                    '%%%#..H.............D...............#%%%',
+                    '%%%#..H.............D............e..#%%%',
+                    '%%%#..H......$......D......$.....E..#%%%',
+                    '%%%==================================%%%'
+                ]
             }
         ];
         const COLS = 40;
@@ -857,7 +934,10 @@
             barrels: [],  // { x, y, w, h, dir, vy, anim }
             vents: [],    // { c, r, top, phase, t }
             ghosts: [],   // { x, y, dir, t }
-            chandeliers: [] // { x, top, y, vy, state, t }
+            chandeliers: [], // { x, top, y, vy, state, t }
+            crumbles: [],  // { c, r, state, t }
+            fireplaces: [], // { x, y, dir, t }
+            fireballs: []  // { x, y, vx, vy, life }
         };
 
         const input = { left: false, right: false, up: false, down: false };
@@ -880,6 +960,8 @@
                     return !runAt(game.doors, c, r).open;
                 case 'T':
                     return trapAt(c, r).phase !== 'open';
+                case 'Z':
+                    return crumbleAt(c, r).state !== 'gone';
                 default:
                     return false;
             }
@@ -959,6 +1041,9 @@
             game.vents = [];
             game.ghosts = [];
             game.chandeliers = [];
+            game.crumbles = [];
+            game.fireplaces = [];
+            game.fireballs = [];
             game.elevators = findElevators();
             game.trapdoors = findTrapdoors();
             game.gates = findRuns('G');
@@ -990,6 +1075,10 @@
                         let top = r;
                         while (top > r - CONFIG.ventHeight && !isSolid(c, top - 1)) top--;
                         game.vents.push({ c, r, top, phase: 'idle', t: 60 + c * 17 % 150 });
+                    } else if (ch === 'Z') {
+                        game.crumbles.push({ c, r, state: 'solid', t: 0 });
+                    } else if (ch === 'F') {
+                        game.fireplaces.push({ x, y, dir: c < COLS / 2 ? 1 : -1, t: 90 + c * 11 % 120 });
                     } else if (ch === 'X') {
                         game.chandeliers.push({ x, top: y, y, vy: 0, state: 'hang', t: 0 });
                     } else if (ch === 'U') {
@@ -1003,7 +1092,7 @@
                         game.drips.push({ x: x + 3, top: y + TILE, state: 'wait', t: randomDripWait(), y: 0, vy: 0 });
                     }
                     // Entities sit on the background of the tile to their left
-                    if ('12$KCSpBArbUX'.includes(ch)) {
+                    if ('12$KCSpBArbUXF'.includes(ch)) {
                         const left = game.grid[r][c - 1];
                         game.grid[r][c] = left === ' ' ? ' ' : '.';
                     }
@@ -1025,6 +1114,10 @@
                 }
             }
             return traps;
+        }
+
+        function crumbleAt(c, r) {
+            return game.crumbles.find(z => z.c === c && z.r === r);
         }
 
         function trapAt(c, r) {
@@ -1268,6 +1361,8 @@
             steam: () => tone(3000, 1500, 0.6, 'sawtooth', 0.015),
             boing: () => tone(150, 600, 0.25, 'triangle', 0.12),
             creak: () => tone(900, 700, 0.3, 'square', 0.03),
+            crumble: () => tone(120, 40, 0.3, 'sawtooth', 0.06),
+            whoosh: () => tone(400, 900, 0.2, 'triangle', 0.05),
             die: () => tone(700, 60, 0.7, 'sawtooth', 0.07),
             exit: () => tone(400, 900, 0.3, 'triangle', 0.1),
             swap: () => tone(600, 600, 0.04, 'square', 0.04),
@@ -1318,6 +1413,10 @@
             game.vents.forEach(updateVent);
             game.ghosts.forEach(updateGhost);
             game.chandeliers.forEach(updateChandelier);
+            game.crumbles.forEach(updateCrumble);
+            game.fireplaces.forEach(updateFireplace);
+            game.fireballs.forEach(updateFireball);
+            game.fireballs = game.fireballs.filter(f => f.life > 0);
             game.kids.forEach(k => { if (onSpikes(k)) killKid(k); });
             collectItems();
 
@@ -1722,6 +1821,54 @@
             game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
         }
 
+        function updateCrumble(z) {
+            if (z.state === 'solid') {
+                const stood = game.kids.some(k => isAlive(k) && k.grounded && !k.climbing &&
+                    Math.round((k.y + k.h) / TILE) === z.r && columnsOf(k).includes(z.c));
+                if (stood) {
+                    z.state = 'shake';
+                    z.t = CONFIG.crumbleFrames;
+                }
+            } else if (--z.t <= 0) {
+                if (z.state === 'shake') {
+                    z.state = 'gone';
+                    z.t = CONFIG.crumbleRespawn;
+                    if (trapOnScreen(z)) sfx.crumble();
+                } else if (!game.kids.some(k => rectsOverlap(k, { x: z.c * TILE, y: z.r * TILE, w: TILE, h: TILE }))) {
+                    z.state = 'solid';
+                }
+            }
+        }
+
+        function updateFireplace(fp) {
+            if (--fp.t > 0) return;
+            fp.t = randomBetween(CONFIG.fireEvery);
+            const speed = CONFIG.fireSpeed + CONFIG.fireSpeedPerRound * difficulty();
+            game.fireballs.push({ x: fp.x + 2 + fp.dir * 6, y: fp.y + 2, vx: fp.dir * speed, vy: -CONFIG.fireBounce, life: CONFIG.fireLife });
+            if (trapOnScreen({ r: fp.y / TILE })) sfx.whoosh();
+        }
+
+        // Fireballs hop along the floor, drop through holes and fizzle out against walls
+        function updateFireball(f) {
+            f.life--;
+            f.x += f.vx;
+            if (rectHitsSolid(f.x, f.y, 4, 4)) {
+                f.life = 0;
+                return;
+            }
+            f.vy = Math.min(f.vy + CONFIG.gravity, CONFIG.maxFallSpeed);
+            const feet = f.y + 4, row = Math.floor((feet + f.vy) / TILE);
+            if (f.vy > 0 && feet <= row * TILE && [f.x, f.x + 3.9].some(x => isSolid(Math.floor(x / TILE), row))) {
+                f.y = row * TILE - 4;
+                f.vy = -CONFIG.fireBounce;
+            } else {
+                f.y += f.vy;
+            }
+            if (f.y > game.rows * TILE) f.life = 0;
+            const body = { x: f.x, y: f.y, w: 4, h: 4 };
+            game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
+        }
+
         // Chandeliers shake when a kid walks below, then drop; keep moving!
         function updateChandelier(ch) {
             if (ch.state === 'gone') {
@@ -2060,7 +2207,7 @@
             ' ': C.blue, '#': C.red, '=': C.orange, 'W': C.orange, '%': C.brown, 'g': C.green, 'H': C.lightgrey,
             'e': C.lightgreen, 'E': C.lightgreen, 'G': C.grey, 'D': C.orange, 'R': C.yellow, 'L': C.yellow,
             'T': C.lightred, '^': C.white,
-            '<': C.yellow, '>': C.yellow, 'v': C.darkgrey, 'V': C.white, 'J': C.lightgreen
+            '<': C.yellow, '>': C.yellow, 'v': C.darkgrey, 'V': C.white, 'J': C.lightgreen, 'Z': C.brown
         };
 
         function buildMinimap() {
@@ -2107,6 +2254,7 @@
             game.barrels.forEach(b => dot(b.x + 3, b.y - 1, C.orange));
             game.ghosts.forEach(g => { if (ghostOpacity(g) >= 0.6) dot(g.x + 3, g.y, C.white); });
             game.chandeliers.forEach(ch => { if (ch.state !== 'gone') dot(ch.x + 3, ch.y + 1, C.yellow); });
+            game.fireballs.forEach(f => dot(f.x + 2, f.y, C.lightred));
             game.elevators.forEach(e => {
                 ctx.fillStyle = C.white;
                 ctx.fillRect(left + e.x / scale, top + Math.floor(e.y / scale), 2, 1);
@@ -2272,6 +2420,7 @@
             drawItems();
             game.drips.forEach(drawDrip);
             game.trapdoors.forEach(drawTrapdoor);
+            game.crumbles.forEach(drawCrumble);
             game.bats.forEach(bat => drawSprite(Math.floor(bat.anim / 8) % 2 ? BAT_B : BAT_A, BAT_COLORS, bat.x, bat.y));
             game.spiders.forEach(drawSpider);
             game.elevators.forEach(drawElevator);
@@ -2284,6 +2433,16 @@
             game.barrels.forEach(b => drawSprite(Math.floor(b.anim / 4) % 2 ? BARREL_B : BARREL_A, BARREL_COLORS, b.x, b.y, false, false, 7));
             game.vents.forEach(drawSteam);
             game.chandeliers.forEach(drawChandelier);
+            game.fireplaces.forEach(drawFireplace);
+            game.fireballs.forEach(f => {
+                const flicker = Math.floor(game.frame / 3 + f.x) % 2;
+                ctx.fillStyle = C.orange;
+                ctx.fillRect(Math.round(f.x), Math.round(f.y), 4, 4);
+                ctx.fillStyle = flicker ? C.yellow : C.lightred;
+                ctx.fillRect(Math.round(f.x) + 1, Math.round(f.y) + 1, 2, 2);
+                ctx.fillStyle = C.red;
+                ctx.fillRect(Math.round(f.x - f.vx * 2) + 1, Math.round(f.y) + 1, 2, 2);
+            });
             game.ghosts.forEach(ghost => {
                 ctx.globalAlpha = 0.15 + 0.85 * ghostOpacity(ghost);
                 drawSprite(GHOST, GHOST_COLORS, ghost.x, ghost.y, ghost.dir < 0);
@@ -2437,6 +2596,38 @@
             ctx.fillStyle = C.lightgrey;
             ctx.fillRect(spider.x + 3, spider.top, 1, spider.y - spider.top + 1);
             drawSprite(SPIDER, SPIDER_COLORS, spider.x, spider.y);
+        }
+
+        function drawFireplace(fp) {
+            ctx.fillStyle = C.red;
+            ctx.fillRect(fp.x - 2, fp.y - 2, 12, 10);
+            ctx.fillStyle = C.lightgrey;
+            ctx.fillRect(fp.x - 3, fp.y - 3, 14, 2);
+            ctx.fillStyle = C.black;
+            ctx.fillRect(fp.x, fp.y + 1, 8, 7);
+            const f = Math.floor(game.frame / 5) % 3;
+            ctx.fillStyle = C.orange;
+            ctx.fillRect(fp.x + 1, fp.y + 4 - (f === 1 ? 1 : 0), 6, 4);
+            ctx.fillStyle = C.yellow;
+            ctx.fillRect(fp.x + 2 + f % 2, fp.y + 5 - f, 2, 3);
+            ctx.fillRect(fp.x + 5 - f % 2, fp.y + 6 - (f === 2 ? 1 : 0), 1, 2);
+        }
+
+        function drawCrumble(z) {
+            if (z.state === 'gone') return;
+            const x = z.c * TILE, y = z.r * TILE + (z.state === 'shake' && Math.floor(z.t / 3) % 2 ? 1 : 0);
+            ctx.fillStyle = C.brown;
+            ctx.fillRect(x, y, TILE, TILE - 2);
+            ctx.fillStyle = C.lightgrey;
+            ctx.fillRect(x, y, TILE, 1);
+            ctx.fillStyle = C.black;
+            ctx.fillRect(x + 2, y + 1, 1, 3);
+            ctx.fillRect(x + 5, y + 3, 1, 3);
+            ctx.fillRect(x + 3, y + 3, 2, 1);
+            if (z.state === 'shake') {
+                ctx.fillStyle = C.orange;
+                ctx.fillRect(x + 1 + Math.floor(hash(z.t, z.c) * 6), y + TILE - 1, 1, 1);
+            }
         }
 
         function drawChandelier(ch) {
