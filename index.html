@@ -156,7 +156,8 @@
             walkSpeed: 1.0,        // px per frame
             climbSpeed: 0.8,
             gravity: 0.2,
-            jumpSpeed: 3.0,
+            jumpSpeed: 2.8,
+            jumpAirSpeed: 1.5,     // Running jumps carry further than walking
             maxFallSpeed: 4,
             startLives: 5,
             deathFrames: 70,       // How long a caught kid flashes before respawning
@@ -1563,6 +1564,7 @@
                 const ladderBelow = isLadder(centerCol, Math.floor((feet + 1) / TILE));
                 if (c.up && ladderHere) {
                     kid.climbing = true;
+                    kid.jumpBoost = false;
                 } else if (c.down && kid.grounded && ladderBelow) {
                     kid.climbing = true;
                     kid.y += 1;  // Step down through the top rung
@@ -1583,7 +1585,7 @@
             }
 
             const dir = (c.right ? 1 : 0) - (c.left ? 1 : 0);
-            kid.vx = dir * CONFIG.walkSpeed;
+            kid.vx = dir * (kid.jumpBoost ? CONFIG.jumpAirSpeed : CONFIG.walkSpeed);
             if (dir) {
                 kid.face = dir;
                 kid.anim++;
@@ -1595,11 +1597,13 @@
             if ((wantsJump || (controls && queued.up)) && kid.grounded) {
                 kid.vy = -CONFIG.jumpSpeed;
                 kid.grounded = false;
+                kid.jumpBoost = true;
                 sfx.jump();
             }
             kid.vy = Math.min(kid.vy + CONFIG.gravity, CONFIG.maxFallSpeed);
             moveX(kid, kid.vx + (kid.grounded ? beltUnder(kid) : 0) + windOn(kid));
             moveY(kid, kid.vy);
+            if (kid.grounded) kid.jumpBoost = false;
             if (kid.grounded && tileAt(centerCol, Math.round((kid.y + kid.h) / TILE)) === 'J') {
                 kid.vy = -CONFIG.springSpeed;
                 kid.grounded = false;
@@ -2150,7 +2154,7 @@
             const row = Math.floor((kid.y + kid.h - 1) / TILE);
             const feet = { x: kid.x, y: kid.y + kid.h - 3, w: kid.w, h: 3 };
             return columnsOf(kid).some(c => tileAt(c, row) === '^' &&
-                rectsOverlap(feet, { x: c * TILE + 1, y: row * TILE + 4, w: TILE - 2, h: 4 }));
+                rectsOverlap(feet, { x: c * TILE + 2, y: row * TILE + 4, w: TILE - 4, h: 4 }));
         }
 
         function updateDrip(drip) {
