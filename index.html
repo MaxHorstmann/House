@@ -180,6 +180,10 @@
             batSpeedPerRound: 0.08,
             batSwoopFrames: 150,   // Frames for one swoop down to the floor and back up
             beltSpeed: 0.5,
+            elevatorSpeed: 0.5,
+            elevatorWait: 60,      // Frames the elevator waits at each floor
+            ratSpeed: 1.1,
+            ratSpeedPerRound: 0.1,
             spiderWait: [90, 180], // Frames a spider rests at the top or bottom of its thread
             spiderDropSpeed: 2,
             spiderClimbSpeed: 0.4,
@@ -209,6 +213,7 @@
         //   'R'/'L' slide going down to the right/left (one tile per row)
         //   'T' trapdoor (part of a floor; opens now and then)  '^' spikes     'B' bat
         //   '<'/'>' conveyor belt floor moving left/right    'A' spider on a thread
+        //   'v' elevator shaft (2 tiles wide; the elevator stops at every floor)   'r' rat
         // Plates open the nearest gate; any key opens any locked door.
         const LEVELS = [
             {
@@ -352,6 +357,54 @@
                     '%%%#..E.....$.......D.....$.....H...#%%%',
                     '%%%==================================%%%'
                 ]
+            },
+            {
+                name: 'THE ELEVATOR',
+                map: [
+                    '   #     S                          #   ',
+                    '   #    ###                         #   ',
+                    '   #    ###   1  2                  #   ',
+                    '   ===================W=======H======   ',
+                    '   #..........................H.....#   ',
+                    '   #......o...............o...H..$..#   ',
+                    '   #..........................H.....#   ',
+                    '   #....r...$...........$.....H.....#   ',
+                    '   ===============vv=================   ',
+                    '   #........A.....vv......G.........#   ',
+                    '   #..o...........vv......G...o...$.#   ',
+                    '   #..............vv......G.........#   ',
+                    '   #....p......$..vv...$..G.....p...#   ',
+                    '   ========W======vv==============H==   ',
+                    '   #..............vv..............H.#   ',
+                    '   #.....o........vv.....o....$...H.#   ',
+                    '   #..............vv..............H.#   ',
+                    '   #.K......$.....vv......r.......H.#   ',
+                    '   ====H==========vv=================   ',
+                    '   #...H..........vv................#   ',
+                    '   #...H...o..f...vv......o...B.....#   ',
+                    '   #...H..........vv................#   ',
+                    '   #...H..........vv...$.........$..#   ',
+                    '   ======>>>>>>>==vv======W===H======   ',
+                    '   #..............vv..........H.....#   ',
+                    '   #.........o....vv....B.....H..o..#   ',
+                    '   #..............vv..........H.....#   ',
+                    '   #......r....$..vv......$...H.....#   ',
+                    '   ==H=======W====vv=================   ',
+                    '   #.H..............................#   ',
+                    '   #.H....o............$...o........#   ',
+                    '   #.H..............................#   ',
+                    '   #.H......$.....^^........r.....$.#   ',
+                    '   ====================W=========H===   ',
+                    '   #.............................H..#   ',
+                    '   #.......o............$....o...H..#   ',
+                    '   #.............................H..#   ',
+                    '   #.....$..........C.....r......H..#   ',
+                    'ggg===H=======TT=====================ggg',
+                    '%%%#..H.............D...............#%%%',
+                    '%%%#..H..$..........D............e..#%%%',
+                    '%%%#..H.......$.....D.....$......E..#%%%',
+                    '%%%==================================%%%'
+                ]
             }
         ];
         const COLS = 40;
@@ -484,6 +537,20 @@
             '.l...l.'
         ];
         const SPIDER_COLORS = { l: C.grey, k: C.purple, r: C.red };
+        // 9 x 4 rat, facing right
+        const RAT_A = [
+            '......e..',
+            '.gggggggn',
+            't.gggggg.',
+            '..l...l..'
+        ];
+        const RAT_B = [
+            '......e..',
+            '.gggggggn',
+            't.gggggg.',
+            '...l.l...'
+        ];
+        const RAT_COLORS = { g: C.grey, e: C.red, n: C.lightred, t: C.lightgrey, l: C.darkgrey };
         const BAT_COLORS = { w: C.grey, b: C.lightgrey, r: C.red };
         const CROOK_COLORS = { d: C.darkgrey, s: C.lightred, e: C.black, g: C.grey, p: C.purple, o: C.brown, n: C.orange };
 
@@ -548,7 +615,9 @@
             drips: [],
             trapdoors: [],  // { c0, c1, r, phase: closed | warn | open, t }
             bats: [],
-            spiders: []     // { x, top, bottom, y, state: up | drop | down | climb, t }
+            spiders: [],    // { x, top, bottom, y, state: up | drop | down | climb, t }
+            elevators: [],  // { x, y, stops: [y...], at, dir, wait }
+            rats: []
         };
 
         const input = { left: false, right: false, up: false, down: false };
@@ -644,6 +713,8 @@
             game.drips = [];
             game.bats = [];
             game.spiders = [];
+            game.rats = [];
+            game.elevators = findElevators();
             game.trapdoors = findTrapdoors();
             game.gates = findRuns('G');
             game.doors = findRuns('D');
@@ -668,6 +739,8 @@
                         game.plates.push({ c, r, pressed: false, gate: nearestGate(c, r) });
                     } else if (ch === 'B') {
                         game.bats.push({ x: x, y: y, ceiling: ceilingAbove(c, r), dir: c < COLS / 2 ? 1 : -1, swoop: r * 37 % 100, anim: 0 });
+                    } else if (ch === 'r') {
+                        game.rats.push({ x: x, y: y + TILE - 4, w: 8, h: 4, dir: c < COLS / 2 ? 1 : -1, anim: 0 });
                     } else if (ch === 'A') {
                         const top = ceilingAbove(c, r);
                         game.spiders.push({ x: x, top, bottom: floorBelow(c, r) - 12, y: top, state: 'up', t: 40 + c * 7 % 90 });
@@ -675,7 +748,7 @@
                         game.drips.push({ x: x + 3, top: y + TILE, state: 'wait', t: randomDripWait(), y: 0, vy: 0 });
                     }
                     // Entities sit on the background of the tile to their left
-                    if ('12$KCSpBA'.includes(ch)) {
+                    if ('12$KCSpBAr'.includes(ch)) {
                         const left = game.grid[r][c - 1];
                         game.grid[r][c] = left === ' ' ? ' ' : '.';
                     }
@@ -707,6 +780,22 @@
         function ceilingAbove(c, r) {
             while (r > 0 && !isSolid(c, r - 1)) r--;
             return r * TILE;
+        }
+
+        // Each shaft is two columns of 'v'; its elevator stops wherever a floor meets the shaft
+        function findElevators() {
+            return findRuns('v').filter(run => tileAt(run.c - 1, run.top) !== 'v').map(run => {
+                const stops = [];
+                for (let r = run.top; r <= run.bottom; r++) {
+                    if (isSolid(run.c - 1, r) || isSolid(run.c + 2, r)) stops.push(r * TILE);
+                }
+                const at = stops.length - 1;
+                return { x: run.c * TILE, top: run.top * TILE, y: stops[at], stops, at, dir: -1, wait: CONFIG.elevatorWait };
+            });
+        }
+
+        function onElevator(body, e) {
+            return Math.abs(body.y + body.h - e.y) < 1.5 && body.x < e.x + 2 * TILE && body.x + body.w > e.x;
         }
 
         // World y of the floor below tile (c, r)
@@ -812,6 +901,7 @@
             swap: () => tone(600, 600, 0.04, 'square', 0.04),
             slide: () => tone(900, 200, 0.5, 'triangle', 0.08),
             shark: () => [82, 87, 82, 87].forEach((f, i) => tone(f, f, 0.2, 'triangle', 0.15, i * 0.25)),
+            ding: () => tone(1568, 1568, 0.15, 'triangle', 0.05),
             sharkGivesUp: () => tone(300, 90, 0.5, 'triangle', 0.1),
             complete: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'square', 0.06, i * 0.15))
         };
@@ -835,6 +925,7 @@
         function updatePlay() {
             if (queued.switch) switchKid();
 
+            game.elevators.forEach(updateElevator);
             game.kids.forEach((kid, i) => updateKid(kid, i === game.active ? input : null));
             updatePlates();
             game.gates.forEach(updateGate);
@@ -844,6 +935,7 @@
             game.trapdoors.forEach(updateTrapdoor);
             game.bats.forEach(updateBat);
             game.spiders.forEach(updateSpider);
+            game.rats.forEach(updateRat);
             game.kids.forEach(k => { if (onSpikes(k)) killKid(k); });
             collectItems();
 
@@ -1035,6 +1127,13 @@
                     body.vy = 0;
                     body.grounded = true;
                 }
+                const lift = game.elevators.find(e => oldFeet <= e.y + 0.001 && newFeet >= e.y &&
+                    body.x < e.x + 2 * TILE && body.x + body.w > e.x);
+                if (lift && (!body.grounded || lift.y < body.y + body.h)) {
+                    body.y = lift.y - body.h;
+                    body.vy = 0;
+                    body.grounded = true;
+                }
             } else if (dy < 0 && rectHitsSolid(body.x, body.y, body.w, body.h)) {
                 body.y = (Math.floor(body.y / TILE) + 1) * TILE;
                 body.vy = 0;
@@ -1212,6 +1311,44 @@
             const depth = (1 - Math.cos(bat.swoop / CONFIG.batSwoopFrames * Math.PI * 2)) / 2;
             bat.y = bat.ceiling + 2 + depth * 24;
             const body = { x: bat.x + 1, y: bat.y + 1, w: 6, h: 3 };
+            game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
+        }
+
+        // The elevator carries kids standing on it, keeping them inside the shaft
+        function updateElevator(e) {
+            if (e.wait > 0) {
+                if (--e.wait === 0 && (e.at + e.dir < 0 || e.at + e.dir >= e.stops.length)) e.dir *= -1;
+                return;
+            }
+            const target = e.stops[e.at + e.dir];
+            const dy = Math.max(-CONFIG.elevatorSpeed, Math.min(CONFIG.elevatorSpeed, target - e.y));
+            game.kids.forEach(kid => {
+                if (!isAlive(kid) || kid.climbing || !onElevator(kid, e)) return;
+                kid.y += dy;
+                kid.x = Math.max(e.x, Math.min(e.x + 2 * TILE - kid.w, kid.x));
+            });
+            e.y += dy;
+            if (e.y === target) {
+                e.at += e.dir;
+                e.wait = CONFIG.elevatorWait;
+                if (Math.abs(e.y - game.camY - VIEW_H / 2) < VIEW_H) sfx.ding();
+            }
+        }
+
+        // Rats scurry along the floor, turning at walls and edges. Jump over them!
+        function updateRat(rat) {
+            const speed = CONFIG.ratSpeed + CONFIG.ratSpeedPerRound * difficulty();
+            if (Math.random() < 0.003) rat.dir *= -1;
+            const oldX = rat.x;
+            rat.x += rat.dir * speed;
+            const aheadCol = Math.floor((rat.dir > 0 ? rat.x + rat.w : rat.x - 0.001) / TILE);
+            const belowRow = Math.floor((rat.y + rat.h + 1) / TILE);
+            if (rectHitsSolid(rat.x, rat.y, rat.w, rat.h) || !(isSolid(aheadCol, belowRow) || isLadderTop(aheadCol, belowRow))) {
+                rat.x = oldX;
+                rat.dir *= -1;
+            }
+            rat.anim++;
+            const body = { x: rat.x + 1, y: rat.y + 1, w: rat.w - 2, h: rat.h - 1 };
             game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
         }
 
@@ -1429,7 +1566,7 @@
             ' ': C.blue, '#': C.red, '=': C.orange, 'W': C.orange, '%': C.brown, 'g': C.green, 'H': C.lightgrey,
             'e': C.lightgreen, 'E': C.lightgreen, 'G': C.grey, 'D': C.orange, 'R': C.yellow, 'L': C.yellow,
             'T': C.lightred, '^': C.white,
-            '<': C.yellow, '>': C.yellow
+            '<': C.yellow, '>': C.yellow, 'v': C.darkgrey
         };
 
         function buildMinimap() {
@@ -1471,6 +1608,11 @@
             game.crooks.forEach(crook => dot(crook.x, crook.y, C.purple));
             game.bats.forEach(bat => dot(bat.x + 4, bat.y, C.lightgrey));
             game.spiders.forEach(spider => dot(spider.x + 3, spider.y, C.purple));
+            game.rats.forEach(rat => dot(rat.x + 4, rat.y - 4, C.grey));
+            game.elevators.forEach(e => {
+                ctx.fillStyle = C.white;
+                ctx.fillRect(left + e.x / scale, top + Math.floor(e.y / scale), 2, 1);
+            });
             if (game.shark && game.shark.state !== 'hidden') dot(game.shark.x, game.shark.y - 4, C.lightred);
             game.kids.forEach((k, i) => {
                 if (k.exited || (i === game.active && !blink)) return;
@@ -1500,6 +1642,13 @@
                     g.fillStyle = C.lightred;
                     if (hash(c, r) > 0.6) g.fillRect(x + 1 + (r % 2 ? 0 : 4), y, 2, 1);
                     break;
+                case 'v': {
+                    g.fillStyle = C.black;
+                    g.fillRect(x, y, TILE, TILE);
+                    g.fillStyle = C.darkgrey;
+                    g.fillRect(tileAt(c - 1, r) === 'v' ? x + 6 : x + 1, y, 1, TILE);
+                    break;
+                }
                 case '<':
                 case '>':
                     g.fillStyle = C.darkgrey;
@@ -1605,6 +1754,8 @@
             game.trapdoors.forEach(drawTrapdoor);
             game.bats.forEach(bat => drawSprite(Math.floor(bat.anim / 8) % 2 ? BAT_B : BAT_A, BAT_COLORS, bat.x, bat.y));
             game.spiders.forEach(drawSpider);
+            game.elevators.forEach(drawElevator);
+            game.rats.forEach(rat => drawSprite(Math.floor(rat.anim / 6) % 2 ? RAT_B : RAT_A, RAT_COLORS, rat.x, rat.y, rat.dir < 0, false, 9));
             game.crooks.forEach(crook => {
                 const sprite = Math.floor(crook.anim / 10) % 2 ? CROOK_B : CROOK_A;
                 drawSprite(sprite, CROOK_COLORS, crook.x - 1, crook.y, crook.dir < 0);
@@ -1663,6 +1814,19 @@
             ctx.fillStyle = C.lightgrey;
             if (tileTop + h >= visible - 0.5) ctx.fillRect(x, y + h - 2, TILE, 2);
             if (r === top) ctx.fillRect(x, y, TILE, 1);
+        }
+
+        function drawElevator(e) {
+            ctx.fillStyle = C.grey;
+            ctx.fillRect(e.x + 7, e.top, 2, e.y - e.top);
+            ctx.fillStyle = C.lightgrey;
+            ctx.fillRect(e.x, e.y, 2 * TILE, 1);
+            ctx.fillStyle = C.yellow;
+            ctx.fillRect(e.x, e.y + 1, 2 * TILE, 2);
+            ctx.fillStyle = C.black;
+            for (let i = 1; i < 2 * TILE; i += 3) ctx.fillRect(e.x + i, e.y + 1, 1, 2);
+            ctx.fillStyle = C.darkgrey;
+            ctx.fillRect(e.x + 1, e.y + 3, 2 * TILE - 2, 1);
         }
 
         function drawSpider(spider) {
