@@ -190,7 +190,11 @@
             gateSpeed: 0.05,       // Fraction of the gate opened or closed per frame
             slideSpeed: 1.6,       // px per frame, both across and down
             cameraEase: 0.12,      // Fraction of the distance to its target the camera moves per frame
-            readyFrames: 90,
+            introStormFrames: 170, // Whole house in the storm before the camera zooms in
+            introZoomFrames: 130,
+            introDropGap: 20,      // Frames between the two kids dropping in
+            introMapFrames: 30,    // Minimap fade-in
+            rainDrops: 160,
             completeFrames: 240,
             score: { coin: 100, key: 200, door: 100, exit: 500, level: 1000 }
         };
@@ -590,7 +594,9 @@
 
         // ==================== STATE ====================
         const game = {
-            state: 'title',  // title | play | complete | over
+            state: 'title',  // title | intro | play | complete | over
+            intro: null,     // Level intro animation, see startIntro()
+            minimapAlpha: 1,
             paused: false,
             score: 0,
             hiScore: Number(localStorage.getItem('house-hi')) || 0,
@@ -858,8 +864,121 @@
 
         function startLevel() {
             loadLevel();
+            startIntro();
+        }
+
+        // ==================== LEVEL INTRO ====================
+        // The whole house in a thunderstorm, a slow zoom to the top floor,
+        // the kids drop in from the sky and the minimap fades in.
+        function startIntro() {
+            game.state = 'intro';
+            const height = game.rows * TILE;
+            game.intro = {
+                phase: 'storm',
+                t: 0,
+                camY: game.camY,
+                scale0: Math.min(1, VIEW_H / height),
+                nextFlash: 30,
+                flash: 0,
+                bolt: null,
+                rain: 1,
+                drops: Array.from({ length: CONFIG.rainDrops }, () => ({
+                    x: Math.random() * SCREEN_W,
+                    y: Math.random() * VIEW_H
+                }))
+            };
+            game.minimapAlpha = 0;
+            game.kids.forEach(kid => {
+                kid.landY = kid.y;
+                kid.hidden = true;
+            });
+        }
+
+        function updateIntro() {
+            const intro = game.intro;
+            intro.t++;
+            updateStorm(intro);
+            if (intro.phase === 'storm') {
+                if (intro.t >= CONFIG.introStormFrames) nextIntroPhase('zoom');
+            } else if (intro.phase === 'zoom') {
+                if (intro.t >= CONFIG.introZoomFrames) nextIntroPhase('drop');
+            } else if (intro.phase === 'drop') {
+                game.kids.forEach((kid, i) => {
+                    if (intro.t === 1 + i * CONFIG.introDropGap) {
+                        kid.hidden = false;
+                        kid.y = Math.min(kid.landY, game.camY) - 2 * TILE - kid.h;
+                        kid.vy = 1;
+                        kid.grounded = false;
+                    }
+                    if (kid.hidden || kid.grounded) return;
+                    kid.vy = Math.min(kid.vy + CONFIG.gravity, CONFIG.maxFallSpeed);
+                    kid.y += kid.vy;
+                    if (kid.y >= kid.landY) {
+                        kid.y = kid.landY;
+                        kid.vy = 0;
+                        kid.grounded = true;
+                        sfx.land();
+                    }
+                });
+                intro.rain = Math.max(0, intro.rain - 0.02);
+                if (game.kids.every(k => !k.hidden && k.grounded) && intro.t > CONFIG.introDropGap + 15) {
+                    nextIntroPhase('map');
+                }
+            } else {
+                intro.rain = Math.max(0, intro.rain - 0.02);
+                game.minimapAlpha = Math.min(1, intro.t / CONFIG.introMapFrames);
+                if (intro.t >= CONFIG.introMapFrames) finishIntro();
+            }
+        }
+
+        function nextIntroPhase(phase) {
+            game.intro.phase = phase;
+            game.intro.t = 0;
+        }
+
+        function updateStorm(intro) {
+            for (const drop of intro.drops) {
+                drop.x += 1.5;
+                drop.y += 5;
+                if (drop.y > VIEW_H || drop.x > SCREEN_W) {
+                    drop.y -= VIEW_H;
+                    drop.x = Math.random() * (SCREEN_W + 30) - 30;
+                }
+            }
+            if (intro.flash > 0) intro.flash--;
+            const stormy = intro.phase === 'storm' || intro.phase === 'zoom';
+            if (stormy && --intro.nextFlash <= 0) {
+                intro.flash = 8;
+                intro.bolt = null;  // Made when drawn, to fit the view at that moment
+                intro.nextFlash = 70 + Math.floor(Math.random() * 60);
+                sfx.thunder();
+            }
+        }
+
+        function finishIntro() {
+            game.kids.forEach(kid => {
+                kid.hidden = false;
+                kid.y = kid.landY;
+                kid.vy = 0;
+                kid.grounded = true;
+            });
+            game.camY = game.intro.camY;
+            game.minimapAlpha = 1;
+            game.intro = null;
             game.state = 'play';
-            game.timer = CONFIG.readyFrames;
+        }
+
+        // Scale and scroll of the house on screen: the overview while zooming in, else 1:1
+        function worldView() {
+            const intro = game.intro;
+            let s = 1, camY = game.camY;
+            if (intro && (intro.phase === 'storm' || intro.phase === 'zoom')) {
+                const t = intro.phase === 'storm' ? 0 : intro.t / CONFIG.introZoomFrames;
+                const p = t * t * (3 - 2 * t);
+                s = intro.scale0 + (1 - intro.scale0) * p;
+                camY = intro.camY * p;
+            }
+            return { s, x: (SCREEN_W - SCREEN_W * s) / 2, camY };
         }
 
         // ==================== AUDIO ====================
@@ -902,6 +1021,12 @@
             slide: () => tone(900, 200, 0.5, 'triangle', 0.08),
             shark: () => [82, 87, 82, 87].forEach((f, i) => tone(f, f, 0.2, 'triangle', 0.15, i * 0.25)),
             ding: () => tone(1568, 1568, 0.15, 'triangle', 0.05),
+            land: () => tone(160, 60, 0.12, 'square', 0.08),
+            thunder: () => {
+                tone(1800, 120, 0.15, 'sawtooth', 0.04);
+                tone(70, 28, 1.6, 'sawtooth', 0.1, 0.25);
+                tone(55, 25, 1.9, 'triangle', 0.18, 0.35);
+            },
             sharkGivesUp: () => tone(300, 90, 0.5, 'triangle', 0.1),
             complete: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'square', 0.06, i * 0.15))
         };
@@ -910,12 +1035,10 @@
         function update() {
             game.frame++;
             if (game.state === 'play' && !game.paused) {
-                if (game.timer > 0) {
-                    game.timer--;
-                } else {
-                    updatePlay();
-                }
+                updatePlay();
                 updateCamera();
+            } else if (game.state === 'intro') {
+                updateIntro();
             } else if (game.state === 'complete') {
                 if (--game.timer <= 0) nextLevel();
             }
@@ -1589,7 +1712,8 @@
             // Fade the minimap while the kid you control is underneath it
             const kid = game.kids[game.active];
             const kidScreen = { x: kid.x, y: kid.y - game.camY + MAP_TOP, w: kid.w, h: kid.h };
-            ctx.globalAlpha = rectsOverlap(kidScreen, { x: left - 4, y: top - 4, w: w + 8, h: h + 8 }) ? 0.3 : 0.9;
+            if (game.minimapAlpha === 0) return;
+            ctx.globalAlpha = game.minimapAlpha * (rectsOverlap(kidScreen, { x: left - 4, y: top - 4, w: w + 8, h: h + 8 }) ? 0.3 : 0.9);
             ctx.fillStyle = C.lightblue;
             ctx.fillRect(left - 1, top - 1, w + 2, h + 2);
             ctx.drawImage(minimapCanvas, left, top);
@@ -1746,9 +1870,13 @@
             ctx.beginPath();
             ctx.rect(0, MAP_TOP, SCREEN_W, VIEW_H);
             ctx.clip();
-            ctx.translate(0, MAP_TOP - Math.round(game.camY));
+            const view = worldView();
+            if (view.s < 1) drawStormMargins(view);
+            ctx.translate(view.x, MAP_TOP);
+            ctx.scale(view.s, view.s);
+            ctx.translate(0, -Math.round(view.camY));
             ctx.drawImage(bgCanvas, 0, 0);
-            drawDynamicTiles();
+            drawDynamicTiles(view);
             drawItems();
             game.drips.forEach(drawDrip);
             game.trapdoors.forEach(drawTrapdoor);
@@ -1764,13 +1892,83 @@
             const shark = game.shark;
             if (shark && shark.state !== 'hidden') drawSprite(SHARK, SHARK_COLORS, shark.x - 12, shark.y - 7 + sharkBob(shark), shark.face < 0, false, 24);
             ctx.restore();
+            if (game.intro) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(0, MAP_TOP, SCREEN_W, VIEW_H);
+                ctx.clip();
+                drawStorm(game.intro, view);
+                ctx.restore();
+            }
             drawMinimap();
             drawHud();
             drawOverlay();
         }
 
-        function drawDynamicTiles() {
-            const r0 = Math.floor(game.camY / TILE), r1 = Math.min(game.rows - 1, r0 + VIEW_H / TILE + 1);
+        // The storm is drawn in screen space so it also fills the margins around the
+        // zoomed-out house. Rain only falls outside, and lightning flashes the whole screen.
+        function drawStorm(intro, view) {
+            const outside = (sx, sy) => {
+                const c = Math.max(0, Math.min(COLS - 1, Math.floor((sx - view.x) / view.s / TILE)));
+                return tileAt(c, Math.floor((sy / view.s + view.camY) / TILE)) === ' ';
+            };
+            ctx.save();
+            ctx.translate(0, MAP_TOP);
+            if (intro.rain > 0) {
+                ctx.globalAlpha = intro.rain;
+                ctx.fillStyle = C.lightblue;
+                for (const drop of intro.drops) {
+                    const x = Math.round(drop.x), y = Math.round(drop.y);
+                    if (!outside(x, y + 3)) continue;
+                    ctx.fillRect(x, y, 1, 2);
+                    ctx.fillRect(x + 1, y + 2, 1, 2);
+                }
+                ctx.globalAlpha = 1;
+            }
+            if (intro.flash > 0) {
+                if (intro.flash > 3) {
+                    if (!intro.bolt) intro.bolt = makeBolt(view, outside);
+                    ctx.fillStyle = C.white;
+                    intro.bolt.forEach(([x, y]) => ctx.fillRect(x, y, 1, 1));
+                }
+                ctx.globalAlpha = 0.06 * intro.flash;
+                ctx.fillStyle = C.white;
+                ctx.fillRect(0, 0, SCREEN_W, VIEW_H);
+                ctx.globalAlpha = 1;
+            }
+            ctx.restore();
+        }
+
+        // A jagged line from the top of the screen down to the first thing it hits
+        function makeBolt(view, outside) {
+            const margin = view.x;
+            const spots = margin > 12 ? [[4, margin - 4], [SCREEN_W - margin + 4, SCREEN_W - 4]] : [[2, 14], [SCREEN_W - 14, SCREEN_W - 2]];
+            const [lo, hi] = spots[Math.floor(Math.random() * spots.length)];
+            let x = lo + Math.random() * (hi - lo);
+            const points = [];
+            for (let y = 0; y < VIEW_H && outside(Math.round(x), y); y++) {
+                points.push([Math.round(x), y]);
+                if (y % 4 === 3) x = Math.max(lo, Math.min(hi, x + (Math.random() - 0.5) * 6));
+            }
+            return points;
+        }
+
+        // Sky and earth around the zoomed-out house
+        function drawStormMargins(view) {
+            let ground = 0;
+            while (ground < game.rows && tileAt(0, ground) === ' ') ground++;
+            const groundY = Math.round((ground * TILE - view.camY) * view.s);
+            ctx.fillStyle = C.blue;
+            ctx.fillRect(0, MAP_TOP, SCREEN_W, groundY);
+            ctx.fillStyle = C.brown;
+            ctx.fillRect(0, MAP_TOP + groundY, SCREEN_W, VIEW_H - groundY);
+            ctx.fillStyle = C.green;
+            ctx.fillRect(0, MAP_TOP + groundY, SCREEN_W, Math.max(1, Math.round(TILE * view.s / 2)));
+        }
+
+        function drawDynamicTiles(view) {
+            const r0 = Math.floor(view.camY / TILE);
+            const r1 = Math.min(game.rows - 1, r0 + Math.ceil(VIEW_H / view.s / TILE) + 1);
             for (let r = r0; r <= r1; r++) {
                 for (let c = 0; c < COLS; c++) {
                     const ch = game.grid[r][c];
@@ -1911,7 +2109,7 @@
         }
 
         function drawKid(kid, i) {
-            if (kid.exited) return;
+            if (kid.exited || kid.hidden) return;
             const colors = KID_COLORS[kid.index];
             if (kid.dead > 0) {
                 if (Math.floor(kid.dead / 4) % 2) drawSprite(KID_STAND, colors, kid.x - 1, kid.y, kid.face < 0, true);
@@ -1978,7 +2176,7 @@
                 drawCentered('OPEN FOR THE OTHER.', 122, C.lightgrey);
                 drawCentered('BEWARE THE SHARK IN A TUTU!', 138, C.lightred);
                 if (blink) drawCentered(startText, 154, C.yellow);
-            } else if (game.state === 'play' && game.timer > 0) {
+            } else if (game.state === 'intro' && game.intro.phase === 'storm') {
                 drawPanel(76, 44);
                 drawCentered(`LEVEL ${game.levelIndex + 1}` + (game.round > 1 ? ` - LAP ${game.round}` : ''), 84, C.yellow);
                 drawCentered(LEVELS[game.levelIndex].name, 96, C.white);
@@ -2028,6 +2226,10 @@
                 if (action === 'jump' || action === 'start') startGame();
                 return;
             }
+            if (game.state === 'intro') {
+                if (action === 'jump' || action === 'start') finishIntro();
+                return;
+            }
             if (action in input) input[action] = true;
             if (action === 'jump' || action === 'up' || action === 'switch') queued[action] = true;
         }
@@ -2052,7 +2254,7 @@
                 releaseAll();
             } else if (key === 'm') {
                 muted = !muted;
-            } else if (key === 'n' && (game.state === 'play' || game.state === 'complete')) {
+            } else if (key === 'n' && ['intro', 'play', 'complete'].includes(game.state)) {
                 nextLevel();  // Undocumented: skip the level while testing
             }
         });
