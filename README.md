@@ -12,7 +12,7 @@ https://maxhorstmann.net/House/
 - Yellow **plates** open the gate while someone stands on them, so one kid has to hold the gate open for the other.
 - Grab the **key** to open the locked door. Coins are worth extra points.
 - Watch out for the crook and the water dripping from leaky pipes. Each hit costs a life.
-- A shark in a pink tutu swims out of the chimney and chases the kid you control, straight through walls and floors. It gets faster every round.
+- A shark in a pink tutu swims out of the chimney and chases the kid you control, straight through walls and floors. It only comes out now and then: dodge it for 20 seconds and it gives up and hides for a minute or two. It gets faster every round.
 - Slides carry the kids down to the floor below, one way only.
 - Bats swoop up and down their rooms, trapdoors drop open every few seconds (they rattle first), and spikes hurt.
 - Every level adds another floor to the house. Tall houses scroll and show a map of the whole house in the top right corner.

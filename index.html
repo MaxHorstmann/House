@@ -163,8 +163,10 @@
             invulnerableFrames: 120,
             crookSpeed: 0.45,
             crookSpeedPerRound: 0.12,
-            sharkDelay: 240,       // Frames before the shark first comes out of its hiding place
-            sharkRestFrames: 180,  // Frames the shark hides after catching a kid
+            sharkDelay: [600, 1500],      // Frames before the shark first comes out of its hiding place
+            sharkChaseFrames: 1200,       // Dodge the shark this long and it gives up
+            sharkRestFrames: [3600, 7200], // Frames the shark hides after giving up
+            sharkCaughtRestFrames: [1800, 3600], // Frames the shark hides after catching a kid
             sharkSpeed: 0.35,      // px per frame while chasing
             sharkSpeedPerRound: 0.08,
             sharkRetreatSpeed: 1.5,
@@ -601,7 +603,7 @@
                         game.crooks.push({ x: x + 1, y: y + TILE - 14, w: 6, h: 14, dir: -1, anim: 0 });
                     } else if (ch === 'S') {
                         const home = { x: x + TILE / 2, y: y + TILE / 2 };
-                        game.shark = { home, x: home.x, y: home.y, state: 'hidden', t: CONFIG.sharkDelay, face: 1, swim: 0 };
+                        game.shark = { home, x: home.x, y: home.y, state: 'hidden', t: randomBetween(CONFIG.sharkDelay), face: 1, swim: 0 };
                     } else if (ch === 'p') {
                         game.plates.push({ c, r, pressed: false, gate: nearestGate(c, r) });
                     } else if (ch === 'B') {
@@ -735,6 +737,7 @@
             swap: () => tone(600, 600, 0.04, 'square', 0.04),
             slide: () => tone(900, 200, 0.5, 'triangle', 0.08),
             shark: () => [82, 87, 82, 87].forEach((f, i) => tone(f, f, 0.2, 'triangle', 0.15, i * 0.25)),
+            sharkGivesUp: () => tone(300, 90, 0.5, 'triangle', 0.1),
             complete: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'square', 0.06, i * 0.15))
         };
 
@@ -1040,6 +1043,7 @@
             if (shark.state === 'hidden') {
                 if (--shark.t <= 0) {
                     shark.state = 'chase';
+                    shark.t = CONFIG.sharkChaseFrames;
                     sfx.shark();
                 }
                 return;
@@ -1047,8 +1051,14 @@
             if (shark.state === 'retreat') {
                 if (swimTowards(shark, shark.home.x, shark.home.y, CONFIG.sharkRetreatSpeed)) {
                     shark.state = 'hidden';
-                    shark.t = CONFIG.sharkRestFrames;
+                    shark.t = randomBetween(shark.caught ? CONFIG.sharkCaughtRestFrames : CONFIG.sharkRestFrames);
                 }
+                return;
+            }
+            if (--shark.t <= 0) {
+                shark.state = 'retreat';
+                shark.caught = false;
+                sfx.sharkGivesUp();
                 return;
             }
             const active = game.kids[game.active];
@@ -1062,9 +1072,14 @@
                 killKid(kid);
                 if (kid.dead > 0) {
                     shark.state = 'retreat';
+                    shark.caught = true;
                     break;
                 }
             }
+        }
+
+        function randomBetween([lo, hi]) {
+            return lo + Math.floor(Math.random() * (hi - lo));
         }
 
         // Returns true once the shark has arrived
