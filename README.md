@@ -18,6 +18,7 @@ https://maxhorstmann.net/House/
 - Conveyor belts push the kids along, and spiders drop down on their threads now and then.
 - Ride the elevator between floors (and don't fall down its shaft when it's not there). Rats scurry along the floors; jump over them.
 - Barrel racks keep rolling barrels across the floor. They drop through ladder holes and slides onto the floor below and break against walls and closed gates. Jump over them!
+- Steam vents in the floor hiss, then blow scalding steam: wait for them to stop. Ghosts drift through walls and gates, fading in and out; they can only hurt you while they're visible.
 - Each level opens with the whole house in a thunderstorm, then the camera zooms in on the roof and the kids drop in from the sky (press Space to skip).
 - Every level adds another floor to the house. Tall houses scroll and show a map of the whole house in the top right corner.
 - Clearing a level earns an extra life. If a kid is caught, they come back where they first stepped onto their current floor.
