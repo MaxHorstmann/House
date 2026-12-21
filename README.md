@@ -21,6 +21,7 @@ https://maxhorstmann.net/House/
 - Steam vents in the floor hiss, then blow scalding steam: wait for them to stop. Ghosts drift through walls and gates, fading in and out; they can only hurt you while they're visible.
 - Springs in the floor bounce kids up, sometimes through a hole into a walled-off corner of the storey above. Chandeliers shake when someone walks underneath and then crash down, so keep moving.
 - Rotten floorboards crumble a moment after you step on them and grow back later. Fireplaces spit fireballs that hop along the floor; jump them or stay ahead of them.
+- Level 10, the grand finale: pendulum blades swing from the ceiling (pass while they're on the far side), and fans switch on and blow kids sideways, which helps or hinders depending on where you're headed. Clear it and the house starts over, faster.
 - Each level opens with the whole house in a thunderstorm, then the camera zooms in on the roof and the kids drop in from the sky (press Space to skip).
 - Every level adds another floor to the house. Tall houses scroll and show a map of the whole house in the top right corner.
 - Clearing a level earns an extra life. If a kid is caught, they come back where they first stepped onto their current floor.

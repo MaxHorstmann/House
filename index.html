@@ -204,6 +204,13 @@
             fireSpeedPerRound: 0.1,
             fireBounce: 2.6,
             fireLife: 420,
+            pendulumPeriod: 150,   // Frames per full swing
+            pendulumLength: 22,
+            pendulumSwing: 1.0,    // Radians either side
+            fanOn: 200,
+            fanOff: 160,
+            fanPush: 0.7,          // px per frame pushed by a running fan
+            fanReach: 18,          // Tiles
             spiderWait: [90, 180], // Frames a spider rests at the top or bottom of its thread
             spiderDropSpeed: 2,
             spiderClimbSpeed: 0.4,
@@ -243,6 +250,7 @@
         //   'J' spring (part of a floor; bounces kids up)   'X' chandelier (drops on kids below)
         //   'Z' crumbling floorboard (falls away soon after a kid steps on it, grows back later)
         //   'F' fireplace (spits bouncing fireballs towards the middle of the house)
+        //   'P' pendulum blade (hangs from the ceiling)   'Y' fan (blows kids towards the middle of the house)
         // Plates open the nearest gate; any key opens any locked door.
         const LEVELS = [
             {
@@ -676,6 +684,79 @@
                     '%%%#..H......$......D......$.....E..#%%%',
                     '%%%==================================%%%'
                 ]
+            },
+            {
+                name: 'THE GRAND FINALE',
+                map: [
+                    '   #     S                          #   ',
+                    '   #    ###                         #   ',
+                    '   #    ###   1  2                  #   ',
+                    '   ===========================H======   ',
+                    '   #................P.........H.....#   ',
+                    '   #........o............o....H...$.#   ',
+                    '   #..........................H.....#   ',
+                    '   #............$.......$.....H.....#   ',
+                    '   =====H=================W==========   ',
+                    '   #....H...............G...........#   ',
+                    '   #.$..H.....o.........G...o.......#   ',
+                    '   #....H...............G...........#   ',
+                    '   #....H..p....$...^^..G.....p.....#   ',
+                    '   ==============================H===   ',
+                    '   #........P....................H..#   ',
+                    '   #...........o...........o.....H..#   ',
+                    '   #.............................H..#   ',
+                    '   #.....$..............$........H.Y#   ',
+                    '   ===H===========ZZZ================   ',
+                    '   #..H.............................#   ',
+                    '   #..H....o..............o.........#   ',
+                    '   #..H.............................#   ',
+                    '   #F.H........$.........$.........Y#   ',
+                    '   ==========W======V=========H======   ',
+                    '   #...........P......P.......H.....#   ',
+                    '   #..............o........o..H...$.#   ',
+                    '   #..........................H.....#   ',
+                    '   #........K......$..........H.....#   ',
+                    '   =======L==========================   ',
+                    '   #.....L....X.....................#   ',
+                    '   #....L.o...........U.....o.....$.#   ',
+                    '   #...L............................#   ',
+                    '   #..L...................$.........#   ',
+                    '   =============>>>>>>>>>======H=====   ',
+                    '   #...........................H....#   ',
+                    '   #........o...........B..o...H....#   ',
+                    '   #...........................H....#   ',
+                    '   #Y........$........$........H....#   ',
+                    '   =====H=========TT=====W===========   ',
+                    '   #....H.......P...........A.......#   ',
+                    '   #....H..o...................o....#   ',
+                    '   #....H...........................#   ',
+                    '   #....H..........$..............$.#   ',
+                    '   ===================ZZZ=======H====   ',
+                    '   #............................H...#   ',
+                    '   #........o.............o.....H...#   ',
+                    '   #............................H...#   ',
+                    '   #......$...r.........$.......H..F#   ',
+                    '   ====H============V================   ',
+                    '   #...H............P...............#   ',
+                    '   #...H....o............o..........#   ',
+                    '   #...H............................#   ',
+                    '   #b..H........$.........$.........#   ',
+                    '   ===============W===========H======   ',
+                    '   #..........................H.....#   ',
+                    '   #.......o..........U...o...H..$..#   ',
+                    '   #..........................H.....#   ',
+                    '   #..........^^....$.........H....Y#   ',
+                    '   ===H==============================   ',
+                    '   #..H.............X...............#   ',
+                    '   #..H....o...............o........#   ',
+                    '   #..H.............................#   ',
+                    '   #..H...$.....C.......$...........#   ',
+                    'ggg==============================H===ggg',
+                    '%%%#................D............H..#%%%',
+                    '%%%#..e.............D............H..#%%%',
+                    '%%%#..E......$......D......$.....H..#%%%',
+                    '%%%==================================%%%'
+                ]
             }
         ];
         const COLS = 40;
@@ -937,7 +1018,9 @@
             chandeliers: [], // { x, top, y, vy, state, t }
             crumbles: [],  // { c, r, state, t }
             fireplaces: [], // { x, y, dir, t }
-            fireballs: []  // { x, y, vx, vy, life }
+            fireballs: [], // { x, y, vx, vy, life }
+            pendulums: [], // { x, y, t }
+            fans: []       // { c, r, dir, on, t, spin }
         };
 
         const input = { left: false, right: false, up: false, down: false };
@@ -1044,6 +1127,8 @@
             game.crumbles = [];
             game.fireplaces = [];
             game.fireballs = [];
+            game.pendulums = [];
+            game.fans = [];
             game.elevators = findElevators();
             game.trapdoors = findTrapdoors();
             game.gates = findRuns('G');
@@ -1075,6 +1160,10 @@
                         let top = r;
                         while (top > r - CONFIG.ventHeight && !isSolid(c, top - 1)) top--;
                         game.vents.push({ c, r, top, phase: 'idle', t: 60 + c * 17 % 150 });
+                    } else if (ch === 'P') {
+                        game.pendulums.push({ x: x + 4, y, t: c * 37 % CONFIG.pendulumPeriod });
+                    } else if (ch === 'Y') {
+                        game.fans.push({ c, r, dir: c < COLS / 2 ? 1 : -1, on: false, t: 60 + c * 7 % 90, spin: 0 });
                     } else if (ch === 'Z') {
                         game.crumbles.push({ c, r, state: 'solid', t: 0 });
                     } else if (ch === 'F') {
@@ -1092,7 +1181,7 @@
                         game.drips.push({ x: x + 3, top: y + TILE, state: 'wait', t: randomDripWait(), y: 0, vy: 0 });
                     }
                     // Entities sit on the background of the tile to their left
-                    if ('12$KCSpBArbUXF'.includes(ch)) {
+                    if ('12$KCSpBArbUXFPY'.includes(ch)) {
                         const left = game.grid[r][c - 1];
                         game.grid[r][c] = left === ' ' ? ' ' : '.';
                     }
@@ -1363,6 +1452,7 @@
             creak: () => tone(900, 700, 0.3, 'square', 0.03),
             crumble: () => tone(120, 40, 0.3, 'sawtooth', 0.06),
             whoosh: () => tone(400, 900, 0.2, 'triangle', 0.05),
+            fan: () => tone(90, 140, 0.5, 'sawtooth', 0.03),
             die: () => tone(700, 60, 0.7, 'sawtooth', 0.07),
             exit: () => tone(400, 900, 0.3, 'triangle', 0.1),
             swap: () => tone(600, 600, 0.04, 'square', 0.04),
@@ -1417,6 +1507,8 @@
             game.fireplaces.forEach(updateFireplace);
             game.fireballs.forEach(updateFireball);
             game.fireballs = game.fireballs.filter(f => f.life > 0);
+            game.pendulums.forEach(updatePendulum);
+            game.fans.forEach(updateFan);
             game.kids.forEach(k => { if (onSpikes(k)) killKid(k); });
             collectItems();
 
@@ -1506,7 +1598,7 @@
                 sfx.jump();
             }
             kid.vy = Math.min(kid.vy + CONFIG.gravity, CONFIG.maxFallSpeed);
-            moveX(kid, kid.vx + (kid.grounded ? beltUnder(kid) : 0));
+            moveX(kid, kid.vx + (kid.grounded ? beltUnder(kid) : 0) + windOn(kid));
             moveY(kid, kid.vy);
             if (kid.grounded && tileAt(centerCol, Math.round((kid.y + kid.h) / TILE)) === 'J') {
                 kid.vy = -CONFIG.springSpeed;
@@ -1819,6 +1911,43 @@
             if (ghostOpacity(ghost) < 0.6) return;
             const body = { x: ghost.x + 1, y: ghost.y + 1, w: 6, h: 6 };
             game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
+        }
+
+        function pendulumBlade(p) {
+            const a = CONFIG.pendulumSwing * Math.sin(p.t / CONFIG.pendulumPeriod * Math.PI * 2);
+            return { x: p.x + Math.sin(a) * CONFIG.pendulumLength, y: p.y + Math.cos(a) * CONFIG.pendulumLength };
+        }
+
+        function updatePendulum(p) {
+            p.t = (p.t + 1) % CONFIG.pendulumPeriod;
+            const b = pendulumBlade(p);
+            const body = { x: b.x - 4, y: b.y - 1, w: 8, h: 4 };
+            game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
+        }
+
+        function updateFan(fan) {
+            if (fan.on) fan.spin++;
+            if (--fan.t > 0) return;
+            fan.on = !fan.on;
+            fan.t = fan.on ? CONFIG.fanOn : CONFIG.fanOff;
+            if (fan.on && trapOnScreen(fan)) sfx.fan();
+        }
+
+        // Running fans push kids in their storey until a wall or gate blocks the wind
+        function windOn(kid) {
+            let push = 0;
+            const cy = kid.y + kid.h / 2, cx = kid.x + kid.w / 2;
+            for (const fan of game.fans) {
+                if (!fan.on || cy < (fan.r - 3) * TILE || cy > (fan.r + 1) * TILE) continue;
+                const kc = Math.floor(cx / TILE);
+                if ((kc - fan.c) * fan.dir <= 0 || Math.abs(kc - fan.c) > CONFIG.fanReach) continue;
+                let blocked = false;
+                for (let c = fan.c + fan.dir; c !== kc; c += fan.dir) {
+                    if (isSolid(c, fan.r)) blocked = true;
+                }
+                if (!blocked) push += fan.dir * CONFIG.fanPush;
+            }
+            return push;
         }
 
         function updateCrumble(z) {
@@ -2255,6 +2384,7 @@
             game.ghosts.forEach(g => { if (ghostOpacity(g) >= 0.6) dot(g.x + 3, g.y, C.white); });
             game.chandeliers.forEach(ch => { if (ch.state !== 'gone') dot(ch.x + 3, ch.y + 1, C.yellow); });
             game.fireballs.forEach(f => dot(f.x + 2, f.y, C.lightred));
+            game.pendulums.forEach(p => { const b = pendulumBlade(p); dot(b.x, b.y - 2, C.lightgrey); });
             game.elevators.forEach(e => {
                 ctx.fillStyle = C.white;
                 ctx.fillRect(left + e.x / scale, top + Math.floor(e.y / scale), 2, 1);
@@ -2434,6 +2564,8 @@
             game.vents.forEach(drawSteam);
             game.chandeliers.forEach(drawChandelier);
             game.fireplaces.forEach(drawFireplace);
+            game.fans.forEach(drawFan);
+            game.pendulums.forEach(drawPendulum);
             game.fireballs.forEach(f => {
                 const flicker = Math.floor(game.frame / 3 + f.x) % 2;
                 ctx.fillStyle = C.orange;
@@ -2596,6 +2728,45 @@
             ctx.fillStyle = C.lightgrey;
             ctx.fillRect(spider.x + 3, spider.top, 1, spider.y - spider.top + 1);
             drawSprite(SPIDER, SPIDER_COLORS, spider.x, spider.y);
+        }
+
+        function drawPendulum(p) {
+            const b = pendulumBlade(p);
+            ctx.fillStyle = C.grey;
+            for (let i = 0; i < 1; i += 0.1) ctx.fillRect(Math.round(p.x + (b.x - p.x) * i), Math.round(p.y + (b.y - p.y) * i), 1, 1);
+            ctx.fillStyle = C.darkgrey;
+            ctx.fillRect(p.x - 1, p.y - 1, 3, 2);
+            const x = Math.round(b.x), y = Math.round(b.y);
+            ctx.fillStyle = C.lightgrey;
+            ctx.fillRect(x - 4, y, 9, 2);
+            ctx.fillRect(x - 3, y + 2, 7, 1);
+            ctx.fillStyle = C.white;
+            ctx.fillRect(x - 2, y + 3, 5, 1);
+            ctx.fillStyle = C.darkgrey;
+            ctx.fillRect(x - 1, y - 1, 3, 1);
+        }
+
+        function drawFan(fan) {
+            const x = fan.c * TILE, y = fan.r * TILE;
+            ctx.fillStyle = C.darkgrey;
+            ctx.fillRect(x + 1, y, 6, 8);
+            ctx.fillStyle = C.grey;
+            ctx.fillRect(x + 2, y + 6, 4, 2);
+            const f = Math.floor(fan.spin / 3) % 2;
+            ctx.fillStyle = C.lightgrey;
+            ctx.fillRect(x + 3 + (fan.dir > 0 ? 2 : -2), f ? y + 1 : y + 2, 1, f ? 5 : 3);
+            ctx.fillStyle = C.white;
+            ctx.fillRect(x + 3, y + 3, 2, 2);
+            if (!fan.on) return;
+            // Gusts drifting downwind
+            ctx.fillStyle = C.lightgrey;
+            for (let i = 0; i < 5; i++) {
+                const d = (fan.spin * 2 + i * 29) % (CONFIG.fanReach * TILE);
+                const gx = x + 4 + fan.dir * (8 + d);
+                const c = Math.floor(gx / TILE);
+                if (Math.abs(c - fan.c) > CONFIG.fanReach || isSolid(c, fan.r - (i % 3))) continue;
+                ctx.fillRect(gx, y - (i % 3) * 9 + 2, 4, 1);
+            }
         }
 
         function drawFireplace(fp) {
