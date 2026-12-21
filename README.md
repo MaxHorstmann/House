@@ -17,6 +17,7 @@ https://maxhorstmann.net/House/
 - Bats swoop up and down their rooms, trapdoors drop open every few seconds (they rattle first), and spikes hurt.
 - Conveyor belts push the kids along, and spiders drop down on their threads now and then.
 - Ride the elevator between floors (and don't fall down its shaft when it's not there). Rats scurry along the floors; jump over them.
+- Each level opens with the whole house in a thunderstorm, then the camera zooms in on the roof and the kids drop in from the sky (press Space to skip).
 - Every level adds another floor to the house. Tall houses scroll and show a map of the whole house in the top right corner.
 - Clearing a level earns an extra life. If a kid is caught, they come back where they first stepped onto their current floor.
 - After the last level, the game starts over from level 1 and is faster.
