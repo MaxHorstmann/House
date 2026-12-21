@@ -1,0 +1,1319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>House</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background: #1a1a2e;
+            font-family: 'Courier New', Courier, monospace;
+            color: #b2b2b2;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        h1 {
+            margin-bottom: 12px;
+            font-size: 2rem;
+            letter-spacing: 0.4em;
+            color: #706deb;
+        }
+
+        #screen {
+            border: 16px solid #706deb;
+            background: #000;
+            line-height: 0;
+        }
+
+        #game-canvas {
+            display: block;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+
+        #instructions {
+            margin-top: 12px;
+            font-size: 0.85rem;
+            text-align: center;
+            padding: 0 10px;
+        }
+
+        #github-link {
+            color: #b2b2b2;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        #github-link:hover {
+            color: #706deb;
+        }
+
+        #github-link svg {
+            width: 1em;
+            height: 1em;
+            vertical-align: -0.125em;
+            fill: currentColor;
+        }
+
+        #touch-controls {
+            display: none;
+            justify-content: space-between;
+            width: 100%;
+            max-width: 640px;
+            padding: 12px 10px 0;
+            gap: 10px;
+        }
+
+        body.touch #touch-controls {
+            display: flex;
+        }
+
+        body.touch #keyboard-help {
+            display: none;
+        }
+
+        .pad {
+            display: flex;
+            gap: 8px;
+        }
+
+        .pad button {
+            width: 56px;
+            height: 56px;
+            border: 3px solid #706deb;
+            border-radius: 8px;
+            background: #2e2c9b;
+            color: #fff;
+            font-family: inherit;
+            font-size: 1.1rem;
+            font-weight: bold;
+            touch-action: none;
+        }
+
+        .pad button.wide {
+            width: 76px;
+            font-size: 0.9rem;
+        }
+
+        .pad button.held {
+            background: #706deb;
+        }
+    </style>
+</head>
+<body>
+    <h1>HOUSE</h1>
+
+    <div id="screen">
+        <canvas id="game-canvas" width="320" height="200"></canvas>
+    </div>
+
+    <div id="touch-controls">
+        <div class="pad">
+            <button data-key="left" aria-label="Left">&#9664;</button>
+            <button data-key="up" aria-label="Up">&#9650;</button>
+            <button data-key="down" aria-label="Down">&#9660;</button>
+            <button data-key="right" aria-label="Right">&#9654;</button>
+        </div>
+        <div class="pad">
+            <button data-key="switch" class="wide">SWAP</button>
+            <button data-key="jump" class="wide">JUMP</button>
+        </div>
+    </div>
+
+    <div id="instructions">
+        <span id="keyboard-help">Arrows/WASD move &amp; climb &bull; Space jump &bull; Tab/C swap kids &bull; P pause &bull; M sound &bull;</span>
+        <a id="github-link" href="https://github.com/MaxHorstmann/House" target="_blank" rel="noopener" aria-label="House on GitHub">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+            GitHub
+        </a>
+    </div>
+
+    <script>
+        // ==================== CONFIGURATION ====================
+        const SCREEN_W = 320;
+        const SCREEN_H = 200;
+        const TILE = 8;
+        const MAP_TOP = 16;      // The HUD takes the top 16 px; the level map is drawn below it
+        const STEP_MS = 1000 / 60;
+
+        const CONFIG = {
+            walkSpeed: 1.0,        // px per frame
+            climbSpeed: 0.8,
+            gravity: 0.2,
+            jumpSpeed: 3.0,
+            maxFallSpeed: 4,
+            startLives: 5,
+            deathFrames: 70,       // How long a caught kid flashes before respawning
+            invulnerableFrames: 120,
+            crookSpeed: 0.45,
+            crookSpeedPerRound: 0.12,
+            dripWait: [100, 220],  // Random frames between drops from one leaky pipe
+            dripFormFrames: 30,
+            dripGravity: 0.12,
+            gateSpeed: 0.05,       // Fraction of the gate opened or closed per frame
+            readyFrames: 90,
+            completeFrames: 240,
+            score: { coin: 100, key: 200, door: 100, exit: 500, level: 1000 }
+        };
+
+        // C64 palette (Colodore)
+        const C = {
+            black: '#000000', white: '#ffffff', red: '#813338', cyan: '#75cec8',
+            purple: '#8e3c97', green: '#56ac4d', blue: '#2e2c9b', yellow: '#edf171',
+            orange: '#8e5029', brown: '#553800', lightred: '#c46c71', darkgrey: '#4a4a4a',
+            grey: '#7b7b7b', lightgreen: '#a9ff9f', lightblue: '#706deb', lightgrey: '#b2b2b2'
+        };
+
+        // ==================== LEVELS ====================
+        // 40 x 23 tiles of 8 px.
+        //   ' ' sky        '.' inside      '#' brick      '=' floor       '%' earth     'g' grass
+        //   'H' ladder     'W' leaky pipe  'o' window     'f' picture     'e'/'E' exit door (top/bottom)
+        //   'G' gate (open while any plate is pressed)    'p' pressure plate
+        //   'D' locked door (opened with a key)           'K' key        '$' coin
+        //   'C' crook      '1'/'2' kid start positions
+        const LEVELS = [
+            {
+                name: 'THE OLD HOUSE',
+                map: [
+                    '   #                                #   ',
+                    '   #    ###                         #   ',
+                    '   #    ###   1  2                  #   ',
+                    '   ===========W===========W======H===   ',
+                    '   #.............................H..#   ',
+                    '   #.......o.....$.....o......o..H..#   ',
+                    '   #.............................H..#   ',
+                    '   #......$.........p........$...H..#   ',
+                    '   ===H=====W========================   ',
+                    '   #..H...........G.................#   ',
+                    '   #..H.......o...G......$....o.....#   ',
+                    '   #..H...........G.................#   ',
+                    '   #..H...$.......G....p...$........#   ',
+                    '   =============================H====   ',
+                    '   #............................H...#   ',
+                    '   #.....o......o.......$..f....H.o.#   ',
+                    '   #........$...................H...#   ',
+                    '   #.K..............C...........H...#   ',
+                    'ggg=========W==========W====H========ggg',
+                    '%%%#..............D.........H.......#%%%',
+                    '%%%#...e..........D......$..H.......#%%%',
+                    '%%%#...E......$...D.........H....$..#%%%',
+                    '%%%==================================%%%'
+                ]
+            }
+        ];
+        const COLS = 40;
+        const ROWS = 23;
+
+        // ==================== SPRITES ====================
+        // 8 x 14, facing right. Letters map to palette colors per character.
+        const KID_STAND = [
+            '..hhhh..',
+            '.hhhhhhh',
+            '..ssss..',
+            '..ssses.',
+            '..ssss..',
+            '...ss...',
+            '..cccc..',
+            '.cccccc.',
+            '.cccccc.',
+            '.s.cc.s.',
+            '..bbbb..',
+            '..bb.b..',
+            '..b..b..',
+            '..nn.nn.'
+        ];
+        const KID_WALK = [
+            '..hhhh..',
+            '.hhhhhhh',
+            '..ssss..',
+            '..ssses.',
+            '..ssss..',
+            '...ss...',
+            '..cccc..',
+            '.ccccccs',
+            's.cccc..',
+            '...cc...',
+            '..bbbb..',
+            '.bb..bb.',
+            '.b....b.',
+            'nn....nn'
+        ];
+        const KID_CLIMB = [
+            's.hhhh..',
+            'chhhhhh.',
+            'chhhhhh.',
+            'c.hhhh..',
+            'cccccc.s',
+            '.ccccccc',
+            '.cccccc.',
+            '..cccc..',
+            '..cccc..',
+            '..cccc..',
+            '..bbbb..',
+            '..b..b..',
+            '..b..n..',
+            '..n.....'
+        ];
+        const CROOK_A = [
+            '..dddd..',
+            '..dddd..',
+            'dddddddd',
+            '..ssss..',
+            '..ssesss',
+            '..gggg..',
+            '.pppppp.',
+            'pppppppp',
+            'pp.pp.pp',
+            's.pppp.s',
+            '..oooo..',
+            '..oo.oo.',
+            '..o...o.',
+            '.nn..nn.'
+        ];
+        const CROOK_B = [
+            '..dddd..',
+            '..dddd..',
+            'dddddddd',
+            '..ssss..',
+            '..ssesss',
+            '..gggg..',
+            '.pppppp.',
+            'pppppppp',
+            '.ppppp.p',
+            '.spppps.',
+            '..oooo..',
+            '.oo..oo.',
+            '.o....o.',
+            'nn....nn'
+        ];
+        const KID_COLORS = [
+            { h: C.red, c: C.yellow, s: C.lightred, e: C.black, b: C.lightblue, n: C.orange },
+            { h: C.green, c: C.cyan, s: C.lightred, e: C.black, b: C.lightblue, n: C.orange }
+        ];
+        const CROOK_COLORS = { d: C.darkgrey, s: C.lightred, e: C.black, g: C.grey, p: C.purple, o: C.brown, n: C.orange };
+
+        // 5x7 font, one byte per column, bit 0 = top row
+        const FONT = {
+            'A': [0x7C, 0x12, 0x11, 0x12, 0x7C], 'B': [0x7F, 0x49, 0x49, 0x49, 0x36], 'C': [0x3E, 0x41, 0x41, 0x41, 0x22],
+            'D': [0x7F, 0x41, 0x41, 0x22, 0x1C], 'E': [0x7F, 0x49, 0x49, 0x49, 0x41], 'F': [0x7F, 0x09, 0x09, 0x09, 0x01],
+            'G': [0x3E, 0x41, 0x49, 0x49, 0x7A], 'H': [0x7F, 0x08, 0x08, 0x08, 0x7F], 'I': [0x00, 0x41, 0x7F, 0x41, 0x00],
+            'J': [0x20, 0x40, 0x41, 0x3F, 0x01], 'K': [0x7F, 0x08, 0x14, 0x22, 0x41], 'L': [0x7F, 0x40, 0x40, 0x40, 0x40],
+            'M': [0x7F, 0x02, 0x0C, 0x02, 0x7F], 'N': [0x7F, 0x04, 0x08, 0x10, 0x7F], 'O': [0x3E, 0x41, 0x41, 0x41, 0x3E],
+            'P': [0x7F, 0x09, 0x09, 0x09, 0x06], 'Q': [0x3E, 0x41, 0x51, 0x21, 0x5E], 'R': [0x7F, 0x09, 0x19, 0x29, 0x46],
+            'S': [0x46, 0x49, 0x49, 0x49, 0x31], 'T': [0x01, 0x01, 0x7F, 0x01, 0x01], 'U': [0x3F, 0x40, 0x40, 0x40, 0x3F],
+            'V': [0x1F, 0x20, 0x40, 0x20, 0x1F], 'W': [0x3F, 0x40, 0x38, 0x40, 0x3F], 'X': [0x63, 0x14, 0x08, 0x14, 0x63],
+            'Y': [0x07, 0x08, 0x70, 0x08, 0x07], 'Z': [0x61, 0x51, 0x49, 0x45, 0x43],
+            '0': [0x3E, 0x51, 0x49, 0x45, 0x3E], '1': [0x00, 0x42, 0x7F, 0x40, 0x00], '2': [0x42, 0x61, 0x51, 0x49, 0x46],
+            '3': [0x21, 0x41, 0x45, 0x4B, 0x31], '4': [0x18, 0x14, 0x12, 0x7F, 0x10], '5': [0x27, 0x45, 0x45, 0x45, 0x39],
+            '6': [0x3C, 0x4A, 0x49, 0x49, 0x30], '7': [0x01, 0x71, 0x09, 0x05, 0x03], '8': [0x36, 0x49, 0x49, 0x49, 0x36],
+            '9': [0x06, 0x49, 0x49, 0x29, 0x1E], '!': [0x00, 0x00, 0x5F, 0x00, 0x00], '.': [0x00, 0x60, 0x60, 0x00, 0x00],
+            ':': [0x00, 0x36, 0x36, 0x00, 0x00], '-': [0x08, 0x08, 0x08, 0x08, 0x08], ',': [0x00, 0x50, 0x30, 0x00, 0x00],
+            "'": [0x00, 0x00, 0x07, 0x00, 0x00], '/': [0x20, 0x10, 0x08, 0x04, 0x02], ' ': [0, 0, 0, 0, 0]
+        };
+
+        // ==================== DOM ====================
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const screenEl = document.getElementById('screen');
+        const isTouch = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+        if (isTouch) document.body.classList.add('touch');
+
+        // Static parts of the level (sky, walls, floors, ladders...) are drawn once into this canvas
+        const bgCanvas = document.createElement('canvas');
+        bgCanvas.width = SCREEN_W;
+        bgCanvas.height = SCREEN_H;
+        const bgCtx = bgCanvas.getContext('2d');
+
+        // ==================== STATE ====================
+        const game = {
+            state: 'title',  // title | play | complete | over
+            paused: false,
+            score: 0,
+            hiScore: Number(localStorage.getItem('house-hi')) || 0,
+            lives: CONFIG.startLives,
+            round: 1,
+            levelIndex: 0,
+            timer: 0,       // Frames left in the current ready/complete phase
+            frame: 0,
+            grid: [],
+            kids: [],
+            active: 0,
+            crooks: [],
+            coins: [],
+            keys: [],       // Keys lying in the level
+            keysHeld: 0,    // Keys carried by the kids (shared)
+            plates: [],
+            gateOpen: 0,    // 0 closed .. 1 open
+            doorOpen: false,
+            drips: []
+        };
+
+        const input = { left: false, right: false, up: false, down: false };
+        const queued = { jump: false, up: false, switch: false };
+
+        // ==================== MAP HELPERS ====================
+        function tileAt(c, r) {
+            if (c < 0 || c >= COLS || r >= ROWS) return '#';
+            if (r < 0) return ' ';
+            return game.grid[r][c];
+        }
+
+        function isSolid(c, r) {
+            switch (tileAt(c, r)) {
+                case '#': case '=': case '%': case 'g': case 'W':
+                    return true;
+                case 'G':
+                    return game.gateOpen < 0.7;
+                case 'D':
+                    return !game.doorOpen;
+                default:
+                    return false;
+            }
+        }
+
+        function isLadder(c, r) {
+            return tileAt(c, r) === 'H';
+        }
+
+        // The top rung of a ladder can be stood on like a floor
+        function isLadderTop(c, r) {
+            return isLadder(c, r) && !isLadder(c, r - 1);
+        }
+
+        function rectHitsSolid(x, y, w, h) {
+            const c0 = Math.floor(x / TILE), c1 = Math.floor((x + w - 0.001) / TILE);
+            const r0 = Math.floor(y / TILE), r1 = Math.floor((y + h - 0.001) / TILE);
+            for (let r = r0; r <= r1; r++) {
+                for (let c = c0; c <= c1; c++) {
+                    if (isSolid(c, r)) return true;
+                }
+            }
+            return false;
+        }
+
+        function rectsOverlap(a, b, shrink = 0) {
+            return a.x + shrink < b.x + b.w && a.x + a.w - shrink > b.x &&
+                a.y + shrink < b.y + b.h && a.y + a.h - shrink > b.y;
+        }
+
+        function tileRect(c, r) {
+            return { x: c * TILE, y: r * TILE, w: TILE, h: TILE };
+        }
+
+        // ==================== LEVEL SETUP ====================
+        function loadLevel() {
+            const level = LEVELS[game.levelIndex];
+            game.grid = level.map.map(row => row.split(''));
+            game.kids = [];
+            game.crooks = [];
+            game.coins = [];
+            game.keys = [];
+            game.keysHeld = 0;
+            game.plates = [];
+            game.drips = [];
+            game.gateOpen = 0;
+            game.doorOpen = false;
+
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    const ch = game.grid[r][c];
+                    const x = c * TILE, y = r * TILE;
+                    if (ch === '1' || ch === '2') {
+                        const spawn = { x: x + 1, y: y + TILE - 14 };
+                        game.kids[Number(ch) - 1] = makeKid(Number(ch) - 1, spawn);
+                    } else if (ch === '$') {
+                        game.coins.push({ x: x + 2, y: y + 2, w: 4, h: 4 });
+                    } else if (ch === 'K') {
+                        game.keys.push({ x: x, y: y + 2, w: 8, h: 5 });
+                    } else if (ch === 'C') {
+                        game.crooks.push({ x: x + 1, y: y + TILE - 14, w: 6, h: 14, dir: -1, anim: 0 });
+                    } else if (ch === 'p') {
+                        game.plates.push({ c, r, pressed: false });
+                    } else if (ch === 'W') {
+                        game.drips.push({ x: x + 3, top: y + TILE, state: 'wait', t: randomDripWait(), y: 0, vy: 0 });
+                    }
+                    // Entities sit on the background of the tile to their left
+                    if ('12$KCp'.includes(ch)) {
+                        const left = game.grid[r][c - 1];
+                        game.grid[r][c] = left === ' ' ? ' ' : '.';
+                    }
+                }
+            }
+            game.active = 0;
+            drawBackground();
+        }
+
+        function makeKid(index, spawn) {
+            return {
+                index, spawn, x: spawn.x, y: spawn.y, w: 6, h: 14, vx: 0, vy: 0, face: 1,
+                grounded: false, climbing: false, dead: 0, invulnerable: 0, exited: false, anim: 0
+            };
+        }
+
+        function randomDripWait() {
+            const [min, max] = CONFIG.dripWait;
+            return (min + Math.random() * (max - min)) / (1 + 0.25 * (game.round - 1));
+        }
+
+        function startGame() {
+            game.score = 0;
+            game.lives = CONFIG.startLives;
+            game.round = 1;
+            game.levelIndex = 0;
+            startRound();
+        }
+
+        function startRound() {
+            loadLevel();
+            game.state = 'play';
+            game.timer = CONFIG.readyFrames;
+        }
+
+        // ==================== AUDIO ====================
+        let audio = null;
+        let muted = false;
+
+        function ensureAudio() {
+            if (!audio) {
+                try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; }
+            } else if (audio.state === 'suspended') {
+                audio.resume();
+            }
+        }
+
+        function tone(from, to, duration, wave = 'square', volume = 0.06, delay = 0) {
+            if (!audio || muted) return;
+            const t = audio.currentTime + delay;
+            const osc = audio.createOscillator();
+            const gain = audio.createGain();
+            osc.type = wave;
+            osc.frequency.setValueAtTime(from, t);
+            osc.frequency.exponentialRampToValueAtTime(to, t + duration);
+            gain.gain.setValueAtTime(volume, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+            osc.connect(gain).connect(audio.destination);
+            osc.start(t);
+            osc.stop(t + duration);
+        }
+
+        const sfx = {
+            jump: () => tone(260, 520, 0.12),
+            coin: () => { tone(988, 988, 0.05); tone(1319, 1319, 0.12, 'square', 0.06, 0.05); },
+            key: () => { tone(523, 1046, 0.15, 'triangle', 0.1); tone(784, 1568, 0.2, 'triangle', 0.1, 0.1); },
+            door: () => tone(180, 90, 0.35, 'sawtooth', 0.05),
+            gate: () => tone(120, 200, 0.2, 'sawtooth', 0.03),
+            die: () => tone(700, 60, 0.7, 'sawtooth', 0.07),
+            exit: () => tone(400, 900, 0.3, 'triangle', 0.1),
+            swap: () => tone(600, 600, 0.04, 'square', 0.04),
+            complete: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'square', 0.06, i * 0.15))
+        };
+
+        // ==================== UPDATE ====================
+        function update() {
+            game.frame++;
+            if (game.state === 'play' && !game.paused) {
+                if (game.timer > 0) {
+                    game.timer--;
+                } else {
+                    updatePlay();
+                }
+            } else if (game.state === 'complete') {
+                if (--game.timer <= 0) {
+                    game.round++;
+                    startRound();
+                }
+            }
+            queued.jump = queued.up = queued.switch = false;
+        }
+
+        function updatePlay() {
+            if (queued.switch) switchKid();
+
+            game.kids.forEach((kid, i) => updateKid(kid, i === game.active ? input : null));
+            updatePlates();
+            updateGate();
+            game.crooks.forEach(updateCrook);
+            game.drips.forEach(updateDrip);
+            collectItems();
+
+            if (game.kids.every(k => k.exited)) {
+                game.score += CONFIG.score.level;
+                saveHiScore();
+                sfx.complete();
+                game.state = 'complete';
+                game.timer = CONFIG.completeFrames;
+            }
+        }
+
+        function switchKid() {
+            const other = 1 - game.active;
+            if (game.kids[other].exited) return;
+            game.active = other;
+            sfx.swap();
+        }
+
+        function updateKid(kid, controls) {
+            if (kid.exited) return;
+            if (kid.dead > 0) {
+                if (--kid.dead === 0) respawnKid(kid);
+                return;
+            }
+            if (kid.invulnerable > 0) kid.invulnerable--;
+
+            const c = controls || { left: false, right: false, up: false, down: false };
+            const wantsJump = controls && queued.jump;
+            const centerCol = Math.floor((kid.x + kid.w / 2) / TILE);
+            const feet = kid.y + kid.h;
+
+            if (!kid.climbing) {
+                const ladderHere = isLadder(centerCol, Math.floor((feet - 1) / TILE));
+                const ladderBelow = isLadder(centerCol, Math.floor((feet + 1) / TILE));
+                if (c.up && ladderHere) {
+                    kid.climbing = true;
+                } else if (c.down && kid.grounded && ladderBelow) {
+                    kid.climbing = true;
+                    kid.y += 1;  // Step down through the top rung
+                }
+                if (kid.climbing) {
+                    kid.vx = kid.vy = 0;
+                    kid.x = centerCol * TILE + (TILE - kid.w) / 2;
+                }
+            }
+
+            if (kid.climbing) {
+                if (c.left || c.right) {
+                    kid.climbing = false;  // Step off the ladder (and maybe fall)
+                } else {
+                    climb(kid, c.up ? -CONFIG.climbSpeed : c.down ? CONFIG.climbSpeed : 0, centerCol);
+                    return;
+                }
+            }
+
+            const dir = (c.right ? 1 : 0) - (c.left ? 1 : 0);
+            kid.vx = dir * CONFIG.walkSpeed;
+            if (dir) {
+                kid.face = dir;
+                kid.anim++;
+            } else {
+                kid.anim = 0;
+            }
+
+            // Up jumps when there is no ladder to climb
+            if ((wantsJump || (controls && queued.up)) && kid.grounded) {
+                kid.vy = -CONFIG.jumpSpeed;
+                kid.grounded = false;
+                sfx.jump();
+            }
+            kid.vy = Math.min(kid.vy + CONFIG.gravity, CONFIG.maxFallSpeed);
+            moveX(kid, kid.vx);
+            moveY(kid, kid.vy);
+        }
+
+        function climb(kid, dy, col) {
+            kid.grounded = false;
+            if (dy === 0) return;
+            kid.anim++;
+            const newFeet = kid.y + kid.h + dy;
+            if (dy < 0) {
+                const row = Math.floor((newFeet - 1) / TILE);
+                if (!isLadder(col, row)) {
+                    // Climbed past the top rung: stand on it
+                    kid.y = (row + 1) * TILE - kid.h;
+                    kid.climbing = false;
+                    kid.grounded = true;
+                    kid.vy = 0;
+                    return;
+                }
+            } else {
+                const row = Math.floor(newFeet / TILE);
+                if (isSolid(col, row)) {
+                    kid.y = row * TILE - kid.h;
+                    kid.climbing = false;
+                    kid.grounded = true;
+                    kid.vy = 0;
+                    return;
+                }
+                if (!isLadder(col, row) && !isLadder(col, Math.floor((newFeet - 1) / TILE))) {
+                    kid.climbing = false;
+                }
+            }
+            kid.y += dy;
+        }
+
+        function moveX(body, dx) {
+            if (!dx) return;
+            body.x += dx;
+            if (rectHitsSolid(body.x, body.y, body.w, body.h)) {
+                body.x = dx > 0
+                    ? Math.floor((body.x + body.w) / TILE) * TILE - body.w
+                    : (Math.floor(body.x / TILE) + 1) * TILE;
+            }
+        }
+
+        function moveY(body, dy) {
+            const oldFeet = body.y + body.h;
+            body.y += dy;
+            body.grounded = false;
+            if (dy > 0) {
+                const newFeet = body.y + body.h;
+                const row = Math.floor((newFeet - 0.001) / TILE);
+                const landsOnLadder = oldFeet <= row * TILE + 0.001 && columnsOf(body).some(c => isLadderTop(c, row));
+                if (landsOnLadder || rectHitsSolid(body.x, body.y, body.w, body.h)) {
+                    body.y = row * TILE - body.h;
+                    body.vy = 0;
+                    body.grounded = true;
+                }
+            } else if (dy < 0 && rectHitsSolid(body.x, body.y, body.w, body.h)) {
+                body.y = (Math.floor(body.y / TILE) + 1) * TILE;
+                body.vy = 0;
+            }
+        }
+
+        function columnsOf(body) {
+            const cols = [];
+            for (let c = Math.floor(body.x / TILE); c <= Math.floor((body.x + body.w - 0.001) / TILE); c++) cols.push(c);
+            return cols;
+        }
+
+        function isAlive(kid) {
+            return !kid.exited && kid.dead === 0;
+        }
+
+        function killKid(kid) {
+            if (!isAlive(kid) || kid.invulnerable > 0) return;
+            kid.dead = CONFIG.deathFrames;
+            kid.climbing = false;
+            game.lives--;
+            sfx.die();
+        }
+
+        function respawnKid(kid) {
+            if (game.lives <= 0) {
+                saveHiScore();
+                game.state = 'over';
+                return;
+            }
+            kid.x = kid.spawn.x;
+            kid.y = kid.spawn.y;
+            kid.vx = kid.vy = 0;
+            kid.invulnerable = CONFIG.invulnerableFrames;
+        }
+
+        function updatePlates() {
+            for (const plate of game.plates) {
+                const wasPressed = plate.pressed;
+                const plateRect = { x: plate.c * TILE + 1, y: plate.r * TILE, w: TILE - 2, h: TILE };
+                plate.pressed = game.kids.some(k => isAlive(k) && k.grounded &&
+                    Math.abs(k.y + k.h - (plate.r + 1) * TILE) < 0.5 && rectsOverlap(k, plateRect));
+                if (plate.pressed !== wasPressed) sfx.gate();
+            }
+        }
+
+        function updateGate() {
+            const open = game.plates.some(p => p.pressed);
+            if (open) {
+                game.gateOpen = Math.min(1, game.gateOpen + CONFIG.gateSpeed);
+                return;
+            }
+            // The gate won't come down on a kid standing in the gateway
+            const blocked = game.kids.some(k => isAlive(k) && gateTiles().some(t => rectsOverlap(k, tileRect(t.c, t.r))));
+            if (!blocked) game.gateOpen = Math.max(0, game.gateOpen - CONFIG.gateSpeed);
+        }
+
+        function gateTiles() {
+            const tiles = [];
+            game.grid.forEach((row, r) => row.forEach((ch, c) => { if (ch === 'G') tiles.push({ c, r }); }));
+            return tiles;
+        }
+
+        function updateCrook(crook) {
+            const speed = CONFIG.crookSpeed + CONFIG.crookSpeedPerRound * (game.round - 1);
+            // Now and then the crook turns around for no reason
+            if (Math.random() < 0.004) crook.dir *= -1;
+            const oldX = crook.x;
+            crook.x += crook.dir * speed;
+            const aheadX = crook.dir > 0 ? crook.x + crook.w : crook.x - 0.001;
+            const belowRow = Math.floor((crook.y + crook.h + 1) / TILE);
+            const aheadCol = Math.floor(aheadX / TILE);
+            const groundAhead = isSolid(aheadCol, belowRow) || isLadderTop(aheadCol, belowRow);
+            if (rectHitsSolid(crook.x, crook.y, crook.w, crook.h) || !groundAhead) {
+                crook.x = oldX;
+                crook.dir *= -1;
+            }
+            crook.anim++;
+            // Only the crook's body is dangerous, so the kids can jump over his hat
+            const body = { x: crook.x + 1, y: crook.y + 3, w: crook.w - 2, h: crook.h - 3 };
+            game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
+        }
+
+        function updateDrip(drip) {
+            if (drip.state === 'wait') {
+                if (--drip.t <= 0) {
+                    drip.state = 'form';
+                    drip.t = CONFIG.dripFormFrames;
+                }
+            } else if (drip.state === 'form') {
+                if (--drip.t <= 0) {
+                    drip.state = 'fall';
+                    drip.y = drip.top;
+                    drip.vy = 0;
+                }
+            } else if (drip.state === 'fall') {
+                drip.vy = Math.min(drip.vy + CONFIG.dripGravity, 3);
+                drip.y += drip.vy;
+                if (isSolid(Math.floor((drip.x + 1) / TILE), Math.floor((drip.y + 3) / TILE))) {
+                    drip.y = Math.floor((drip.y + 3) / TILE) * TILE - 3;
+                    drip.state = 'splash';
+                    drip.t = 12;
+                    return;
+                }
+                const rect = { x: drip.x, y: drip.y, w: 2, h: 3 };
+                game.kids.forEach(k => { if (rectsOverlap(k, rect)) killKid(k); });
+            } else if (drip.state === 'splash') {
+                if (--drip.t <= 0) {
+                    drip.state = 'wait';
+                    drip.t = randomDripWait();
+                }
+            }
+        }
+
+        function collectItems() {
+            for (const kid of game.kids) {
+                if (!isAlive(kid)) continue;
+
+                game.coins = game.coins.filter(coin => {
+                    if (!rectsOverlap(kid, coin)) return true;
+                    game.score += CONFIG.score.coin;
+                    sfx.coin();
+                    return false;
+                });
+
+                game.keys = game.keys.filter(key => {
+                    if (!rectsOverlap(kid, key)) return true;
+                    game.keysHeld++;
+                    game.score += CONFIG.score.key;
+                    sfx.key();
+                    return false;
+                });
+
+                if (!game.doorOpen && game.keysHeld > 0) {
+                    const reach = { x: kid.x - 2, y: kid.y, w: kid.w + 4, h: kid.h };
+                    const touchesDoor = game.grid.some((row, r) => row.some((ch, c) => ch === 'D' && rectsOverlap(reach, tileRect(c, r))));
+                    if (touchesDoor) {
+                        game.doorOpen = true;
+                        game.keysHeld--;
+                        game.score += CONFIG.score.door;
+                        sfx.door();
+                    }
+                }
+
+                const kidCol = Math.floor((kid.x + kid.w / 2) / TILE);
+                const feetRow = Math.floor((kid.y + kid.h - 1) / TILE);
+                if (kid.grounded && tileAt(kidCol, feetRow) === 'E') {
+                    kid.exited = true;
+                    game.score += CONFIG.score.exit;
+                    sfx.exit();
+                    if (game.kids.indexOf(kid) === game.active) switchKid();
+                }
+            }
+            saveHiScore();
+        }
+
+        function saveHiScore() {
+            if (game.score > game.hiScore) {
+                game.hiScore = game.score;
+                localStorage.setItem('house-hi', String(game.hiScore));
+            }
+        }
+
+        // ==================== RENDERING ====================
+        function drawText(g, text, x, y, color, scale = 1) {
+            g.fillStyle = color;
+            for (const ch of text.toUpperCase()) {
+                const glyph = FONT[ch] || FONT[' '];
+                for (let col = 0; col < 5; col++) {
+                    for (let row = 0; row < 7; row++) {
+                        if (glyph[col] >> row & 1) g.fillRect(x + col * scale, y + row * scale, scale, scale);
+                    }
+                }
+                x += 6 * scale;
+            }
+        }
+
+        function textWidth(text, scale = 1) {
+            return text.length * 6 * scale - scale;
+        }
+
+        function drawCentered(text, y, color, scale = 1) {
+            drawText(ctx, text, Math.round((SCREEN_W - textWidth(text, scale)) / 2), y, color, scale);
+        }
+
+        function drawSprite(sprite, colors, x, y, flip = false, flipY = false) {
+            x = Math.round(x);
+            y = Math.round(y);
+            for (let row = 0; row < sprite.length; row++) {
+                const line = sprite[flipY ? sprite.length - 1 - row : row];
+                for (let col = 0; col < 8; col++) {
+                    const ch = line[flip ? 7 - col : col];
+                    if (ch === '.' || !ch) continue;
+                    ctx.fillStyle = colors[ch];
+                    ctx.fillRect(x + col, y + row, 1, 1);
+                }
+            }
+        }
+
+        // Cheap deterministic noise for stars and brick details
+        function hash(a, b) {
+            const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+            return n - Math.floor(n);
+        }
+
+        function drawBackground() {
+            const g = bgCtx;
+            g.fillStyle = C.black;
+            g.fillRect(0, 0, SCREEN_W, SCREEN_H);
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    drawTile(g, game.grid[r][c], c, r, c * TILE, MAP_TOP + r * TILE);
+                }
+            }
+            // Sky above the HUD line
+            g.fillStyle = C.blue;
+            for (let c = 0; c < COLS; c++) {
+                if (game.grid[0][c] === ' ') g.fillRect(c * TILE, MAP_TOP - 1, TILE, 1);
+            }
+            // Moon
+            g.fillStyle = C.yellow;
+            g.beginPath();
+            g.arc(300, MAP_TOP + 11, 7, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = C.blue;
+            g.beginPath();
+            g.arc(296, MAP_TOP + 9, 6, 0, Math.PI * 2);
+            g.fill();
+            // Decorations that span several tiles
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    const ch = game.grid[r][c];
+                    const x = c * TILE, y = MAP_TOP + r * TILE;
+                    if (ch === 'o') drawWindow(g, x - 4, y - 4);
+                    if (ch === 'f') drawPicture(g, x - 2, y - 3);
+                    if (ch === 'E') drawExit(g, x, y);
+                }
+            }
+        }
+
+        function drawTile(g, ch, c, r, x, y) {
+            switch (ch) {
+                case ' ':
+                    g.fillStyle = C.blue;
+                    g.fillRect(x, y, TILE, TILE);
+                    if (hash(c, r) > 0.85) {
+                        g.fillStyle = hash(r, c) > 0.5 ? C.white : C.lightgrey;
+                        g.fillRect(x + Math.floor(hash(c + 1, r) * 7), y + Math.floor(hash(c, r + 1) * 7), 1, 1);
+                    }
+                    break;
+                case '#':
+                    g.fillStyle = C.red;
+                    g.fillRect(x, y, TILE, TILE);
+                    g.fillStyle = C.darkgrey;
+                    g.fillRect(x, y + 3, TILE, 1);
+                    g.fillRect(x, y + 7, TILE, 1);
+                    g.fillRect(x + (r % 2 ? 0 : 4), y, 1, 3);
+                    g.fillRect(x + (r % 2 ? 4 : 0), y + 4, 1, 3);
+                    g.fillStyle = C.lightred;
+                    if (hash(c, r) > 0.6) g.fillRect(x + 1 + (r % 2 ? 0 : 4), y, 2, 1);
+                    break;
+                case '=':
+                case 'W':
+                    g.fillStyle = C.brown;
+                    g.fillRect(x, y, TILE, TILE);
+                    g.fillStyle = C.lightgrey;
+                    g.fillRect(x, y, TILE, 1);
+                    g.fillStyle = C.orange;
+                    g.fillRect(x, y + 4, TILE, 1);
+                    if ((c + r) % 3 === 0) g.fillRect(x + 3, y + 1, 1, 3);
+                    if (ch === 'W') {
+                        g.fillStyle = C.grey;
+                        g.fillRect(x + 2, y + 5, 4, 2);
+                        g.fillRect(x + 3, y + 7, 2, 1);
+                    }
+                    break;
+                case 'g':
+                    g.fillStyle = C.brown;
+                    g.fillRect(x, y, TILE, TILE);
+                    g.fillStyle = C.green;
+                    g.fillRect(x, y, TILE, 3);
+                    g.fillRect(x + (c * 3) % 7, y + 3, 1, 1);
+                    break;
+                case '%':
+                    g.fillStyle = C.brown;
+                    g.fillRect(x, y, TILE, TILE);
+                    g.fillStyle = C.orange;
+                    g.fillRect(x + Math.floor(hash(c, r) * 7), y + Math.floor(hash(r, c) * 7), 1, 1);
+                    g.fillRect(x + Math.floor(hash(c + 3, r) * 7), y + Math.floor(hash(r + 3, c) * 7), 1, 1);
+                    break;
+                case 'H':
+                    g.fillStyle = C.black;
+                    g.fillRect(x, y, TILE, TILE);
+                    g.fillStyle = C.lightgrey;
+                    g.fillRect(x + 1, y, 1, TILE);
+                    g.fillRect(x + 6, y, 1, TILE);
+                    g.fillStyle = C.white;
+                    g.fillRect(x + 1, y + 1, 6, 1);
+                    g.fillRect(x + 1, y + 5, 6, 1);
+                    break;
+                default:
+                    g.fillStyle = C.black;
+                    g.fillRect(x, y, TILE, TILE);
+            }
+        }
+
+        function drawWindow(g, x, y) {
+            g.fillStyle = C.lightgrey;
+            g.fillRect(x, y, 16, 14);
+            g.fillStyle = C.blue;
+            g.fillRect(x + 1, y + 1, 14, 12);
+            g.fillStyle = C.lightgrey;
+            g.fillRect(x + 7, y + 1, 2, 12);
+            g.fillRect(x + 1, y + 6, 14, 1);
+            g.fillStyle = C.white;
+            g.fillRect(x + 3, y + 3, 1, 1);
+            g.fillRect(x + 12, y + 9, 1, 1);
+        }
+
+        function drawPicture(g, x, y) {
+            g.fillStyle = C.yellow;
+            g.fillRect(x, y, 12, 10);
+            g.fillStyle = C.green;
+            g.fillRect(x + 1, y + 1, 10, 8);
+            g.fillStyle = C.lightred;
+            g.fillRect(x + 4, y + 3, 4, 4);
+            g.fillStyle = C.black;
+            g.fillRect(x + 5, y + 4, 1, 1);
+            g.fillRect(x + 7, y + 4, 1, 1);
+        }
+
+        function drawExit(g, x, y) {
+            // Door spans this tile and the one above it
+            g.fillStyle = C.lightgreen;
+            g.fillRect(x - 1, y - 9, 10, 17);
+            g.fillStyle = C.green;
+            g.fillRect(x, y - 8, 8, 16);
+            g.fillStyle = C.black;
+            g.fillRect(x + 1, y - 7, 6, 15);
+            drawText(g, 'EXIT', x - 7, y - 17, C.lightgreen);
+        }
+
+        function render() {
+            ctx.drawImage(bgCanvas, 0, 0);
+            ctx.save();
+            ctx.translate(0, MAP_TOP);
+            drawDynamicTiles();
+            drawItems();
+            game.drips.forEach(drawDrip);
+            game.crooks.forEach(crook => {
+                const sprite = Math.floor(crook.anim / 10) % 2 ? CROOK_B : CROOK_A;
+                drawSprite(sprite, CROOK_COLORS, crook.x - 1, crook.y, crook.dir < 0);
+            });
+            game.kids.forEach(drawKid);
+            ctx.restore();
+            drawHud();
+            drawOverlay();
+        }
+
+        function drawDynamicTiles() {
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    const ch = game.grid[r][c];
+                    const x = c * TILE, y = r * TILE;
+                    if (ch === 'G') drawGateTile(c, r, x, y);
+                    if (ch === 'D' && !game.doorOpen) drawDoorTile(c, r, x, y);
+                }
+            }
+            for (const plate of game.plates) {
+                const x = plate.c * TILE, y = plate.r * TILE;
+                ctx.fillStyle = C.darkgrey;
+                ctx.fillRect(x, y + 6, TILE, 2);
+                ctx.fillStyle = plate.pressed ? C.green : C.yellow;
+                ctx.fillRect(x + 1, y + (plate.pressed ? 5 : 4), 6, plate.pressed ? 1 : 2);
+            }
+        }
+
+        // The gate's bars slide up into the ceiling as it opens
+        function drawGateTile(c, r, x, y) {
+            let top = r;
+            while (tileAt(c, top - 1) === 'G') top--;
+            let bottom = r;
+            while (tileAt(c, bottom + 1) === 'G') bottom++;
+            const height = (bottom - top + 1) * TILE;
+            const visible = height * (1 - game.gateOpen * 0.9);
+            const tileTop = (r - top) * TILE;
+            const h = Math.min(TILE, visible - tileTop);
+            if (h <= 0) return;
+            ctx.fillStyle = C.grey;
+            ctx.fillRect(x + 1, y, 1, h);
+            ctx.fillRect(x + 4, y, 1, h);
+            ctx.fillRect(x + 7, y, 1, h);
+            ctx.fillStyle = C.lightgrey;
+            if (tileTop + h >= visible - 0.5) ctx.fillRect(x, y + h - 2, TILE, 2);
+            if (r === top) ctx.fillRect(x, y, TILE, 1);
+        }
+
+        function drawDoorTile(c, r, x, y) {
+            ctx.fillStyle = C.orange;
+            ctx.fillRect(x, y, TILE, TILE);
+            ctx.fillStyle = C.brown;
+            ctx.fillRect(x + 2, y, 1, TILE);
+            ctx.fillRect(x + 5, y, 1, TILE);
+            if (tileAt(c, r - 1) === 'D' && tileAt(c, r + 1) === 'D') {
+                ctx.fillStyle = C.yellow;
+                ctx.fillRect(x + 3, y + 2, 2, 2);
+                ctx.fillRect(x + 3, y + 4, 1, 3);
+            }
+        }
+
+        function drawItems() {
+            const sparkle = Math.floor(game.frame / 8) % 4;
+            for (const coin of game.coins) {
+                ctx.fillStyle = C.yellow;
+                ctx.fillRect(coin.x + 1, coin.y, 2, 4);
+                ctx.fillRect(coin.x, coin.y + 1, 4, 2);
+                if (sparkle === 0) {
+                    ctx.fillStyle = C.white;
+                    ctx.fillRect(coin.x + 1, coin.y + 1, 1, 1);
+                }
+            }
+            for (const key of game.keys) drawKey(ctx, key.x, key.y);
+        }
+
+        function drawKey(g, x, y) {
+            g.fillStyle = C.yellow;
+            g.fillRect(x, y, 3, 3);
+            g.fillRect(x + 3, y + 1, 5, 1);
+            g.fillRect(x + 6, y + 2, 1, 2);
+            g.fillRect(x + 4, y + 2, 1, 1);
+            g.fillStyle = C.black;
+            g.fillRect(x + 1, y + 1, 1, 1);
+        }
+
+        function drawDrip(drip) {
+            ctx.fillStyle = C.cyan;
+            if (drip.state === 'form') {
+                const size = Math.ceil(3 * (1 - drip.t / CONFIG.dripFormFrames));
+                ctx.fillRect(drip.x, drip.top, 2, size);
+            } else if (drip.state === 'fall') {
+                ctx.fillRect(drip.x, Math.round(drip.y), 2, 3);
+                ctx.fillStyle = C.white;
+                ctx.fillRect(drip.x, Math.round(drip.y), 1, 1);
+            } else if (drip.state === 'splash') {
+                const spread = Math.floor((12 - drip.t) / 3);
+                ctx.fillRect(drip.x - 1 - spread, Math.round(drip.y) + 2, 1, 1);
+                ctx.fillRect(drip.x + 2 + spread, Math.round(drip.y) + 2, 1, 1);
+                ctx.fillRect(drip.x - spread, Math.round(drip.y) + 1, 1, 1);
+                ctx.fillRect(drip.x + 1 + spread, Math.round(drip.y) + 1, 1, 1);
+            }
+        }
+
+        function drawKid(kid, i) {
+            if (kid.exited) return;
+            const colors = KID_COLORS[kid.index];
+            if (kid.dead > 0) {
+                if (Math.floor(kid.dead / 4) % 2) drawSprite(KID_STAND, colors, kid.x - 1, kid.y, kid.face < 0, true);
+                return;
+            }
+            if (kid.invulnerable > 0 && Math.floor(kid.invulnerable / 4) % 2) return;
+            let sprite = KID_STAND;
+            let flip = kid.face < 0;
+            if (kid.climbing) {
+                sprite = KID_CLIMB;
+                flip = Math.floor(kid.anim / 8) % 2 === 1;
+            } else if (!kid.grounded) {
+                sprite = KID_WALK;
+            } else if (kid.anim > 0) {
+                sprite = Math.floor(kid.anim / 8) % 2 ? KID_WALK : KID_STAND;
+            }
+            drawSprite(sprite, colors, kid.x - 1, kid.y, flip);
+
+            // Arrow over the kid you control
+            if (i === game.active && game.state === 'play' && Math.floor(game.frame / 15) % 2 === 0) {
+                ctx.fillStyle = C.white;
+                const ax = Math.round(kid.x + kid.w / 2) - 2;
+                const ay = Math.round(kid.y) - 5;
+                ctx.fillRect(ax, ay, 5, 1);
+                ctx.fillRect(ax + 1, ay + 1, 3, 1);
+                ctx.fillRect(ax + 2, ay + 2, 1, 1);
+            }
+        }
+
+        function drawHud() {
+            ctx.fillStyle = C.black;
+            ctx.fillRect(0, 0, SCREEN_W, MAP_TOP - 1);
+            const pad = n => String(n).padStart(6, '0');
+            drawText(ctx, 'SCORE', 8, 4, C.lightblue);
+            drawText(ctx, pad(game.score), 44, 4, C.white);
+            drawText(ctx, 'HI', 124, 4, C.lightblue);
+            drawText(ctx, pad(game.hiScore), 142, 4, C.white);
+            drawText(ctx, 'LIVES', 222, 4, C.lightblue);
+            drawText(ctx, String(Math.max(0, game.lives)), 258, 4, C.white);
+            for (let i = 0; i < game.keysHeld; i++) drawKey(ctx, 276 + i * 10, 5);
+        }
+
+        function drawPanel(y, h) {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+            ctx.fillRect(40, y, SCREEN_W - 80, h);
+            ctx.fillStyle = C.lightblue;
+            ctx.fillRect(40, y, SCREEN_W - 80, 1);
+            ctx.fillRect(40, y + h - 1, SCREEN_W - 80, 1);
+        }
+
+        function drawOverlay() {
+            const blink = Math.floor(game.frame / 30) % 2 === 0;
+            const startText = isTouch ? 'TAP TO START' : 'PRESS SPACE TO START';
+            if (game.state === 'title') {
+                drawPanel(48, 112);
+                drawCentered('HOUSE', 58, C.lightblue, 4);
+                drawCentered('GET BOTH KIDS OUT', 94, C.white);
+                drawCentered('OF THE HOUSE!', 104, C.white);
+                drawCentered('ONE KID CAN HOLD A GATE', 120, C.lightgrey);
+                drawCentered('OPEN FOR THE OTHER.', 130, C.lightgrey);
+                if (blink) drawCentered(startText, 146, C.yellow);
+            } else if (game.state === 'play' && game.timer > 0) {
+                drawPanel(76, 44);
+                drawCentered(`ROUND ${game.round}`, 84, C.yellow);
+                drawCentered(LEVELS[game.levelIndex].name, 96, C.white);
+                drawCentered('GET READY!', 108, C.lightgrey);
+            } else if (game.state === 'play' && game.paused) {
+                drawPanel(84, 28);
+                drawCentered('PAUSED', 94, C.yellow);
+            } else if (game.state === 'complete') {
+                drawPanel(76, 44);
+                drawCentered('WELL DONE!', 84, C.yellow);
+                drawCentered('BOTH KIDS ESCAPED', 96, C.white);
+                drawCentered('NEXT ROUND IS FASTER', 108, C.lightgrey);
+            } else if (game.state === 'over') {
+                drawPanel(76, 44);
+                drawCentered('GAME OVER', 84, C.lightred);
+                drawCentered(`SCORE ${game.score}`, 96, C.white);
+                if (blink) drawCentered(isTouch ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE', 108, C.yellow);
+            }
+        }
+
+        // ==================== LOOP ====================
+        let lastTime = performance.now();
+        let accumulator = 0;
+
+        function frame(now) {
+            accumulator += Math.min(250, now - lastTime);
+            lastTime = now;
+            while (accumulator >= STEP_MS) {
+                update();
+                accumulator -= STEP_MS;
+            }
+            render();
+            requestAnimationFrame(frame);
+        }
+
+        // ==================== INPUT ====================
+        const KEY_MAP = {
+            arrowleft: 'left', a: 'left', arrowright: 'right', d: 'right',
+            arrowup: 'up', w: 'up', arrowdown: 'down', s: 'down',
+            ' ': 'jump', tab: 'switch', c: 'switch'
+        };
+
+        function press(action) {
+            ensureAudio();
+            if (game.state === 'title' || game.state === 'over') {
+                if (action === 'jump' || action === 'start') startGame();
+                return;
+            }
+            if (action in input) input[action] = true;
+            if (action === 'jump' || action === 'up' || action === 'switch') queued[action] = true;
+        }
+
+        function release(action) {
+            if (action in input) input[action] = false;
+        }
+
+        function releaseAll() {
+            for (const k in input) input[k] = false;
+            document.querySelectorAll('.pad button.held').forEach(b => b.classList.remove('held'));
+        }
+
+        document.addEventListener('keydown', (e) => {
+            const key = e.key.toLowerCase();
+            const action = KEY_MAP[key] || (key === 'enter' ? 'start' : null);
+            if (action) {
+                e.preventDefault();
+                if (!e.repeat) press(action);
+            } else if (key === 'p' && game.state === 'play') {
+                game.paused = !game.paused;
+                releaseAll();
+            } else if (key === 'm') {
+                muted = !muted;
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            const action = KEY_MAP[e.key.toLowerCase()];
+            if (action) release(action);
+        });
+
+        // Keyup never arrives if the window loses focus while a key is held
+        window.addEventListener('blur', releaseAll);
+
+        document.querySelectorAll('.pad button').forEach(button => {
+            const action = button.dataset.key;
+            button.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                button.setPointerCapture(e.pointerId);
+                button.classList.add('held');
+                press(action);
+            });
+            const up = () => {
+                button.classList.remove('held');
+                release(action);
+            };
+            button.addEventListener('pointerup', up);
+            button.addEventListener('pointercancel', up);
+            button.addEventListener('contextmenu', e => e.preventDefault());
+        });
+
+        screenEl.addEventListener('pointerdown', () => press('start'));
+
+        // ==================== LAYOUT ====================
+        function resizeCanvas() {
+            const reservedHeight = isTouch ? 230 : 140;
+            const availableW = window.innerWidth - 40;
+            const availableH = window.innerHeight - reservedHeight;
+            let scale = Math.min(availableW / SCREEN_W, availableH / SCREEN_H);
+            if (scale >= 2) scale = Math.floor(scale);
+            scale = Math.max(scale, 0.5);
+            canvas.style.width = `${Math.round(SCREEN_W * scale)}px`;
+            canvas.style.height = `${Math.round(SCREEN_H * scale)}px`;
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // ==================== START ====================
+        loadLevel();
+        requestAnimationFrame(frame);
+    </script>
+</body>
+</html>
