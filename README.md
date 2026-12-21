@@ -12,6 +12,7 @@ https://maxhorstmann.net/House/
 - Yellow **plates** open the gate while someone stands on them, so one kid has to hold the gate open for the other.
 - Grab the **key** to open the locked door. Coins are worth extra points.
 - Watch out for the crook and the water dripping from leaky pipes. Each hit costs a life.
+- A shark in a pink tutu swims out of the chimney and chases the kid you control, straight through walls and floors. It gets faster every round.
 - After both kids escape, the next round is faster.
 
 | Action | Keyboard | Touch |
