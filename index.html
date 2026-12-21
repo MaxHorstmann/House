@@ -163,10 +163,9 @@
             invulnerableFrames: 120,
             crookSpeed: 0.45,
             crookSpeedPerRound: 0.12,
-            sharkDelay: [600, 1500],      // Frames before the shark first comes out of its hiding place
+            sharkDelay: [3600, 7200],     // Frames before the shark comes out (once per level, never in level 1)
             sharkChaseFrames: 1200,       // Dodge the shark this long and it gives up
-            sharkRestFrames: [3600, 7200], // Frames the shark hides after giving up
-            sharkCaughtRestFrames: [1800, 3600], // Frames the shark hides after catching a kid
+            sharkAlertFrames: 180,
             sharkSpeed: 0.35,      // px per frame while chasing
             sharkSpeedPerRound: 0.08,
             sharkRetreatSpeed: 1.5,
@@ -901,7 +900,7 @@
                         game.crooks.push({ x: x + 1, y: y + TILE - 14, w: 6, h: 14, dir: -1, anim: 0 });
                     } else if (ch === 'S') {
                         const home = { x: x + TILE / 2, y: y + TILE / 2 };
-                        game.shark = { home, x: home.x, y: home.y, state: 'hidden', t: randomBetween(CONFIG.sharkDelay), face: 1, swim: 0 };
+                        if (game.levelIndex > 0) game.shark = { home, x: home.x, y: home.y, state: 'hidden', t: randomBetween(CONFIG.sharkDelay), face: 1, swim: 0 };
                     } else if (ch === 'p') {
                         game.plates.push({ c, r, pressed: false, gate: nearestGate(c, r) });
                     } else if (ch === 'B') {
@@ -1514,10 +1513,12 @@
         // The shark swims through walls and floors after the kid you control
         function updateShark(shark) {
             shark.swim++;
+            if (shark.alert > 0) shark.alert--;
             if (shark.state === 'hidden') {
                 if (--shark.t <= 0) {
                     shark.state = 'chase';
                     shark.t = CONFIG.sharkChaseFrames;
+                    shark.alert = CONFIG.sharkAlertFrames;
                     sfx.shark();
                 }
                 return;
@@ -1525,13 +1526,12 @@
             if (shark.state === 'retreat') {
                 if (swimTowards(shark, shark.home.x, shark.home.y, CONFIG.sharkRetreatSpeed)) {
                     shark.state = 'hidden';
-                    shark.t = randomBetween(shark.caught ? CONFIG.sharkCaughtRestFrames : CONFIG.sharkRestFrames);
+                    shark.t = Infinity;
                 }
                 return;
             }
             if (--shark.t <= 0) {
                 shark.state = 'retreat';
-                shark.caught = false;
                 sfx.sharkGivesUp();
                 return;
             }
@@ -1546,7 +1546,6 @@
                 killKid(kid);
                 if (kid.dead > 0) {
                     shark.state = 'retreat';
-                    shark.caught = true;
                     break;
                 }
             }
@@ -2442,12 +2441,12 @@
             for (let i = 0; i < game.keysHeld; i++) drawKey(ctx, 266 + i * 10, 5);
         }
 
-        function drawPanel(y, h) {
+        function drawPanel(y, h, margin = 40) {
             ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
-            ctx.fillRect(40, y, SCREEN_W - 80, h);
+            ctx.fillRect(margin, y, SCREEN_W - 2 * margin, h);
             ctx.fillStyle = C.lightblue;
-            ctx.fillRect(40, y, SCREEN_W - 80, 1);
-            ctx.fillRect(40, y + h - 1, SCREEN_W - 80, 1);
+            ctx.fillRect(margin, y, SCREEN_W - 2 * margin, 1);
+            ctx.fillRect(margin, y + h - 1, SCREEN_W - 2 * margin, 1);
         }
 
         function drawOverlay() {
@@ -2470,6 +2469,11 @@
             } else if (game.state === 'play' && game.paused) {
                 drawPanel(84, 28);
                 drawCentered('PAUSED', 94, C.yellow);
+            } else if (game.state === 'play' && game.shark && game.shark.alert > 0) {
+                if (Math.floor(game.shark.alert / 15) % 2) {
+                    drawPanel(30, 24, 70);
+                    drawCentered('TUTU SHARK ALERT!', 38, C.lightred);
+                }
             } else if (game.state === 'complete') {
                 drawPanel(76, 44);
                 const lastLevel = game.levelIndex === LEVELS.length - 1;
