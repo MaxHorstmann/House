@@ -15,6 +15,7 @@ https://maxhorstmann.net/House/
 - A shark in a pink tutu swims out of the chimney and chases the kid you control, straight through walls and floors. It only comes out now and then: dodge it for 20 seconds and it gives up and hides for a minute or two. It gets faster every round.
 - Slides carry the kids down to the floor below, one way only.
 - Bats swoop up and down their rooms, trapdoors drop open every few seconds (they rattle first), and spikes hurt.
+- Conveyor belts push the kids along, and spiders drop down on their threads now and then.
 - Every level adds another floor to the house. Tall houses scroll and show a map of the whole house in the top right corner.
 - Clearing a level earns an extra life. If a kid is caught, they come back where they first stepped onto their current floor.
 - After the last level, the game starts over from level 1 and is faster.

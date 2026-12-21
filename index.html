@@ -179,6 +179,10 @@
             batSpeed: 0.5,
             batSpeedPerRound: 0.08,
             batSwoopFrames: 150,   // Frames for one swoop down to the floor and back up
+            beltSpeed: 0.5,
+            spiderWait: [90, 180], // Frames a spider rests at the top or bottom of its thread
+            spiderDropSpeed: 2,
+            spiderClimbSpeed: 0.4,
             gateSpeed: 0.05,       // Fraction of the gate opened or closed per frame
             slideSpeed: 1.6,       // px per frame, both across and down
             cameraEase: 0.12,      // Fraction of the distance to its target the camera moves per frame
@@ -204,6 +208,7 @@
         //   'C' crook      'S' shark hideout  '1'/'2' kid start positions
         //   'R'/'L' slide going down to the right/left (one tile per row)
         //   'T' trapdoor (part of a floor; opens now and then)  '^' spikes     'B' bat
+        //   '<'/'>' conveyor belt floor moving left/right    'A' spider on a thread
         // Plates open the nearest gate; any key opens any locked door.
         const LEVELS = [
             {
@@ -302,6 +307,49 @@
                     '%%%#....H...........D...............#%%%',
                     '%%%#.$..H...........D............e..#%%%',
                     '%%%#....H.....$.....D.....$......E..#%%%',
+                    '%%%==================================%%%'
+                ]
+            },
+            {
+                name: 'CONVEYORS AND SPIDERS',
+                map: [
+                    '   #     S                          #   ',
+                    '   #    ###                         #   ',
+                    '   #    ###   1  2                  #   ',
+                    '   =========W=================H======   ',
+                    '   #..............A...........H.....#   ',
+                    '   #.....o..............o.....H..$..#   ',
+                    '   #..........................H.....#   ',
+                    '   #..........$.......$.......H.....#   ',
+                    '   ==H====>>>>>>>>>>>>>>>>>==========   ',
+                    '   #.H................G...A.........#   ',
+                    '   #.H...o.......o....G.....$.......#   ',
+                    '   #.H................G.............#   ',
+                    '   #.H..$...p....$....G.......p.....#   ',
+                    '   ===============W==============L===   ',
+                    '   #............................L...#   ',
+                    '   #.......o..........o.......BL....#   ',
+                    '   #..........................L.....#   ',
+                    '   #.....$..........$........L......#   ',
+                    '   ===H=====TT==<<<<<<<<<<<<=========   ',
+                    '   #..H.............................#   ',
+                    '   #..H.........o...B......o........#   ',
+                    '   #..H.............................#   ',
+                    '   #..H.....^^....$.......$.......K.#   ',
+                    '   ===================W========H=====   ',
+                    '   #................A..........H....#   ',
+                    '   #.....o.....f........o......H....#   ',
+                    '   #...........................H....#   ',
+                    '   #............$........$.....H..$.#   ',
+                    '   =====H===>>>>>>>>>>>>>>>>==W======   ',
+                    '   #....H...........................#   ',
+                    '   #....H...o.........$......o......#   ',
+                    '   #....H...........................#   ',
+                    '   #....H...$...^^........C.......$.#   ',
+                    'ggg===========W=================H====ggg',
+                    '%%%#................D...........H...#%%%',
+                    '%%%#..e.............D...........H.$.#%%%',
+                    '%%%#..E.....$.......D.....$.....H...#%%%',
                     '%%%==================================%%%'
                 ]
             }
@@ -426,6 +474,16 @@
             'ww.bb.ww',
             'w......w'
         ];
+        // 7 x 6 spider
+        const SPIDER = [
+            'l.....l',
+            '.l.k.l.',
+            'lkkkkkl',
+            '.kkrkk.',
+            'l.kkk.l',
+            '.l...l.'
+        ];
+        const SPIDER_COLORS = { l: C.grey, k: C.purple, r: C.red };
         const BAT_COLORS = { w: C.grey, b: C.lightgrey, r: C.red };
         const CROOK_COLORS = { d: C.darkgrey, s: C.lightred, e: C.black, g: C.grey, p: C.purple, o: C.brown, n: C.orange };
 
@@ -489,7 +547,8 @@
             doors: [],      // { c, top, bottom, open }
             drips: [],
             trapdoors: [],  // { c0, c1, r, phase: closed | warn | open, t }
-            bats: []
+            bats: [],
+            spiders: []     // { x, top, bottom, y, state: up | drop | down | climb, t }
         };
 
         const input = { left: false, right: false, up: false, down: false };
@@ -504,7 +563,7 @@
 
         function isSolid(c, r) {
             switch (tileAt(c, r)) {
-                case '#': case '=': case '%': case 'g': case 'W':
+                case '#': case '=': case '%': case 'g': case 'W': case '<': case '>':
                     return true;
                 case 'G':
                     return runAt(game.gates, c, r).open < 0.7;
@@ -584,6 +643,7 @@
             game.plates = [];
             game.drips = [];
             game.bats = [];
+            game.spiders = [];
             game.trapdoors = findTrapdoors();
             game.gates = findRuns('G');
             game.doors = findRuns('D');
@@ -608,11 +668,14 @@
                         game.plates.push({ c, r, pressed: false, gate: nearestGate(c, r) });
                     } else if (ch === 'B') {
                         game.bats.push({ x: x, y: y, ceiling: ceilingAbove(c, r), dir: c < COLS / 2 ? 1 : -1, swoop: r * 37 % 100, anim: 0 });
+                    } else if (ch === 'A') {
+                        const top = ceilingAbove(c, r);
+                        game.spiders.push({ x: x, top, bottom: floorBelow(c, r) - 12, y: top, state: 'up', t: 40 + c * 7 % 90 });
                     } else if (ch === 'W') {
                         game.drips.push({ x: x + 3, top: y + TILE, state: 'wait', t: randomDripWait(), y: 0, vy: 0 });
                     }
                     // Entities sit on the background of the tile to their left
-                    if ('12$KCSpB'.includes(ch)) {
+                    if ('12$KCSpBA'.includes(ch)) {
                         const left = game.grid[r][c - 1];
                         game.grid[r][c] = left === ' ' ? ' ' : '.';
                     }
@@ -644,6 +707,18 @@
         function ceilingAbove(c, r) {
             while (r > 0 && !isSolid(c, r - 1)) r--;
             return r * TILE;
+        }
+
+        // World y of the floor below tile (c, r)
+        function floorBelow(c, r) {
+            while (r < game.rows - 1 && !isSolid(c, r)) r++;
+            return r * TILE;
+        }
+
+        function beltUnder(body) {
+            const row = Math.round((body.y + body.h) / TILE);
+            const ch = tileAt(Math.floor((body.x + body.w / 2) / TILE), row);
+            return ch === '>' ? CONFIG.beltSpeed : ch === '<' ? -CONFIG.beltSpeed : 0;
         }
 
         function nearestGate(c, r) {
@@ -768,6 +843,7 @@
             game.drips.forEach(updateDrip);
             game.trapdoors.forEach(updateTrapdoor);
             game.bats.forEach(updateBat);
+            game.spiders.forEach(updateSpider);
             game.kids.forEach(k => { if (onSpikes(k)) killKid(k); });
             collectItems();
 
@@ -857,7 +933,7 @@
                 sfx.jump();
             }
             kid.vy = Math.min(kid.vy + CONFIG.gravity, CONFIG.maxFallSpeed);
-            moveX(kid, kid.vx);
+            moveX(kid, kid.vx + (kid.grounded ? beltUnder(kid) : 0));
             moveY(kid, kid.vy);
             updateCheckpoint(kid);
         }
@@ -1139,6 +1215,29 @@
             game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
         }
 
+        // Spiders rest at the ceiling, drop fast on their thread, then slowly climb back up
+        function updateSpider(spider) {
+            if (spider.state === 'up' || spider.state === 'down') {
+                if (--spider.t <= 0) spider.state = spider.state === 'up' ? 'drop' : 'climb';
+            } else if (spider.state === 'drop') {
+                spider.y += CONFIG.spiderDropSpeed;
+                if (spider.y >= spider.bottom) {
+                    spider.y = spider.bottom;
+                    spider.state = 'down';
+                    spider.t = randomBetween(CONFIG.spiderWait);
+                }
+            } else {
+                spider.y -= CONFIG.spiderClimbSpeed;
+                if (spider.y <= spider.top) {
+                    spider.y = spider.top;
+                    spider.state = 'up';
+                    spider.t = randomBetween(CONFIG.spiderWait);
+                }
+            }
+            const body = { x: spider.x + 1, y: spider.y + 1, w: 5, h: 5 };
+            game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
+        }
+
         function onSpikes(kid) {
             if (!isAlive(kid) || kid.climbing) return false;
             const row = Math.floor((kid.y + kid.h - 1) / TILE);
@@ -1329,7 +1428,8 @@
         const MINIMAP_COLORS = {
             ' ': C.blue, '#': C.red, '=': C.orange, 'W': C.orange, '%': C.brown, 'g': C.green, 'H': C.lightgrey,
             'e': C.lightgreen, 'E': C.lightgreen, 'G': C.grey, 'D': C.orange, 'R': C.yellow, 'L': C.yellow,
-            'T': C.lightred, '^': C.white
+            'T': C.lightred, '^': C.white,
+            '<': C.yellow, '>': C.yellow
         };
 
         function buildMinimap() {
@@ -1370,6 +1470,7 @@
             };
             game.crooks.forEach(crook => dot(crook.x, crook.y, C.purple));
             game.bats.forEach(bat => dot(bat.x + 4, bat.y, C.lightgrey));
+            game.spiders.forEach(spider => dot(spider.x + 3, spider.y, C.purple));
             if (game.shark && game.shark.state !== 'hidden') dot(game.shark.x, game.shark.y - 4, C.lightred);
             game.kids.forEach((k, i) => {
                 if (k.exited || (i === game.active && !blink)) return;
@@ -1398,6 +1499,15 @@
                     g.fillRect(x + (r % 2 ? 4 : 0), y + 4, 1, 3);
                     g.fillStyle = C.lightred;
                     if (hash(c, r) > 0.6) g.fillRect(x + 1 + (r % 2 ? 0 : 4), y, 2, 1);
+                    break;
+                case '<':
+                case '>':
+                    g.fillStyle = C.darkgrey;
+                    g.fillRect(x, y, TILE, TILE);
+                    g.fillStyle = C.grey;
+                    g.fillRect(x + 1, y + 3, 6, 4);
+                    g.fillStyle = C.lightgrey;
+                    g.fillRect(x + 3, y + 4, 2, 2);
                     break;
                 case '=':
                 case 'W':
@@ -1494,6 +1604,7 @@
             game.drips.forEach(drawDrip);
             game.trapdoors.forEach(drawTrapdoor);
             game.bats.forEach(bat => drawSprite(Math.floor(bat.anim / 8) % 2 ? BAT_B : BAT_A, BAT_COLORS, bat.x, bat.y));
+            game.spiders.forEach(drawSpider);
             game.crooks.forEach(crook => {
                 const sprite = Math.floor(crook.anim / 10) % 2 ? CROOK_B : CROOK_A;
                 drawSprite(sprite, CROOK_COLORS, crook.x - 1, crook.y, crook.dir < 0);
@@ -1515,6 +1626,7 @@
                     const x = c * TILE, y = r * TILE;
                     if (ch === 'G') drawGateTile(c, r, x, y);
                     if (ch === 'D' && !runAt(game.doors, c, r).open) drawDoorTile(c, r, x, y);
+                    if (ch === '<' || ch === '>') drawBeltTile(ch, x, y);
                 }
             }
             for (const plate of game.plates) {
@@ -1524,6 +1636,16 @@
                 ctx.fillStyle = plate.pressed ? C.green : C.yellow;
                 ctx.fillRect(x + 1, y + (plate.pressed ? 5 : 4), 6, plate.pressed ? 1 : 2);
             }
+        }
+
+        // The belt's surface stripes run in its direction
+        function drawBeltTile(ch, x, y) {
+            const shift = Math.floor(game.frame * CONFIG.beltSpeed / 2) % 4;
+            const offset = ch === '>' ? shift : 3 - shift;
+            ctx.fillStyle = C.black;
+            ctx.fillRect(x, y, TILE, 2);
+            ctx.fillStyle = C.yellow;
+            for (let i = offset; i < TILE; i += 4) ctx.fillRect(x + i, y, 2, 2);
         }
 
         // The gate's bars slide up into the ceiling as it opens
@@ -1541,6 +1663,12 @@
             ctx.fillStyle = C.lightgrey;
             if (tileTop + h >= visible - 0.5) ctx.fillRect(x, y + h - 2, TILE, 2);
             if (r === top) ctx.fillRect(x, y, TILE, 1);
+        }
+
+        function drawSpider(spider) {
+            ctx.fillStyle = C.lightgrey;
+            ctx.fillRect(spider.x + 3, spider.top, 1, spider.y - spider.top + 1);
+            drawSprite(SPIDER, SPIDER_COLORS, spider.x, spider.y);
         }
 
         function drawTrapdoor(trap) {
