@@ -171,6 +171,12 @@
             dripWait: [100, 220],  // Random frames between drops from one leaky pipe
             dripFormFrames: 30,
             dripGravity: 0.12,
+            trapClosedFrames: 150, // Trapdoor cycle: closed, then rattling as a warning, then open
+            trapWarnFrames: 45,
+            trapOpenFrames: 80,
+            batSpeed: 0.5,
+            batSpeedPerRound: 0.08,
+            batSwoopFrames: 150,   // Frames for one swoop down to the floor and back up
             gateSpeed: 0.05,       // Fraction of the gate opened or closed per frame
             slideSpeed: 1.6,       // px per frame, both across and down
             cameraEase: 0.12,      // Fraction of the distance to its target the camera moves per frame
@@ -195,6 +201,7 @@
         //   'D' locked door (opened with a key)           'K' key        '$' coin
         //   'C' crook      'S' shark hideout  '1'/'2' kid start positions
         //   'R'/'L' slide going down to the right/left (one tile per row)
+        //   'T' trapdoor (part of a floor; opens now and then)  '^' spikes     'B' bat
         // Plates open the nearest gate; any key opens any locked door.
         const LEVELS = [
             {
@@ -255,6 +262,44 @@
                     '%%%#..............D...........H.....#%%%',
                     '%%%#...e..........D...........H..$..#%%%',
                     '%%%#...E....$.....D.....$.....H.....#%%%',
+                    '%%%==================================%%%'
+                ]
+            },
+            {
+                name: 'BATS AND TRAPDOORS',
+                map: [
+                    '   #     S                          #   ',
+                    '   #    ###                         #   ',
+                    '   #    ###   1  2                  #   ',
+                    '   ===================W=======H======   ',
+                    '   #..........................H.....#   ',
+                    '   #......o.........B.....o...H..$..#   ',
+                    '   #..........................H.....#   ',
+                    '   #........$...........$.....H.....#   ',
+                    '   ==H==========TT===================   ',
+                    '   #.H................G.............#   ',
+                    '   #.H...o........o...G.....$.......#   ',
+                    '   #.H................G.............#   ',
+                    '   #.H..$...p....$....G...^^..p.....#   ',
+                    '   ===========W==================L===   ',
+                    '   #............................L...#   ',
+                    '   #..........o.B.......$......L.o..#   ',
+                    '   #..........................L.....#   ',
+                    '   #.......$........$........L......#   ',
+                    '   =====H===============W============   ',
+                    '   #....H...........................#   ',
+                    '   #....H...o...f........o..........#   ',
+                    '   #....H...........................#   ',
+                    '   #....H.....$............$......K.#   ',
+                    '   =================TT==========H====   ',
+                    '   #............................H...#   ',
+                    '   #.........o........$......o..H...#   ',
+                    '   #............................H...#   ',
+                    '   #.$......C.......^^....$.....H...#   ',
+                    'ggg=====H=================W==========ggg',
+                    '%%%#....H...........D...............#%%%',
+                    '%%%#.$..H...........D............e..#%%%',
+                    '%%%#....H.....$.....D.....$......E..#%%%',
                     '%%%==================================%%%'
                 ]
             }
@@ -364,6 +409,22 @@
             '....p.p.p.p.p...........'
         ];
         const SHARK_COLORS = { g: C.grey, w: C.white, k: C.black, p: C.lightred, P: C.purple };
+        // 8 x 5 bat, wings up and down
+        const BAT_A = [
+            'w......w',
+            'ww.bb.ww',
+            '.wbrrbw.',
+            '...bb...',
+            '........'
+        ];
+        const BAT_B = [
+            '........',
+            '...bb...',
+            '.wbrrbw.',
+            'ww.bb.ww',
+            'w......w'
+        ];
+        const BAT_COLORS = { w: C.grey, b: C.lightgrey, r: C.red };
         const CROOK_COLORS = { d: C.darkgrey, s: C.lightred, e: C.black, g: C.grey, p: C.purple, o: C.brown, n: C.orange };
 
         // 5x7 font, one byte per column, bit 0 = top row
@@ -424,7 +485,9 @@
             plates: [],
             gates: [],      // { c, top, bottom, open: 0 closed .. 1 open }
             doors: [],      // { c, top, bottom, open }
-            drips: []
+            drips: [],
+            trapdoors: [],  // { c0, c1, r, phase: closed | warn | open, t }
+            bats: []
         };
 
         const input = { left: false, right: false, up: false, down: false };
@@ -445,6 +508,8 @@
                     return runAt(game.gates, c, r).open < 0.7;
                 case 'D':
                     return !runAt(game.doors, c, r).open;
+                case 'T':
+                    return trapAt(c, r).phase !== 'open';
                 default:
                     return false;
             }
@@ -516,6 +581,8 @@
             game.keysHeld = 0;
             game.plates = [];
             game.drips = [];
+            game.bats = [];
+            game.trapdoors = findTrapdoors();
             game.gates = findRuns('G');
             game.doors = findRuns('D');
 
@@ -537,11 +604,13 @@
                         game.shark = { home, x: home.x, y: home.y, state: 'hidden', t: CONFIG.sharkDelay, face: 1, swim: 0 };
                     } else if (ch === 'p') {
                         game.plates.push({ c, r, pressed: false, gate: nearestGate(c, r) });
+                    } else if (ch === 'B') {
+                        game.bats.push({ x: x, y: y, ceiling: ceilingAbove(c, r), dir: c < COLS / 2 ? 1 : -1, swoop: r * 37 % 100, anim: 0 });
                     } else if (ch === 'W') {
                         game.drips.push({ x: x + 3, top: y + TILE, state: 'wait', t: randomDripWait(), y: 0, vy: 0 });
                     }
                     // Entities sit on the background of the tile to their left
-                    if ('12$KCSp'.includes(ch)) {
+                    if ('12$KCSpB'.includes(ch)) {
                         const left = game.grid[r][c - 1];
                         game.grid[r][c] = left === ' ' ? ' ' : '.';
                     }
@@ -551,6 +620,28 @@
             game.camY = cameraTarget();
             drawBackground();
             buildMinimap();
+        }
+
+        function findTrapdoors() {
+            const traps = [];
+            for (let r = 0; r < game.rows; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    if (game.grid[r][c] !== 'T') continue;
+                    if (tileAt(c - 1, r) === 'T') traps[traps.length - 1].c1 = c;
+                    else traps.push({ c0: c, c1: c, r, phase: 'closed', t: CONFIG.trapClosedFrames + traps.length * 60 });
+                }
+            }
+            return traps;
+        }
+
+        function trapAt(c, r) {
+            return game.trapdoors.find(t => t.r === r && c >= t.c0 && c <= t.c1);
+        }
+
+        // World y just below the floor above tile (c, r)
+        function ceilingAbove(c, r) {
+            while (r > 0 && !isSolid(c, r - 1)) r--;
+            return r * TILE;
         }
 
         function nearestGate(c, r) {
@@ -638,6 +729,7 @@
             key: () => { tone(523, 1046, 0.15, 'triangle', 0.1); tone(784, 1568, 0.2, 'triangle', 0.1, 0.1); },
             door: () => tone(180, 90, 0.35, 'sawtooth', 0.05),
             gate: () => tone(120, 200, 0.2, 'sawtooth', 0.03),
+            trap: () => tone(300, 60, 0.25, 'sawtooth', 0.04),
             die: () => tone(700, 60, 0.7, 'sawtooth', 0.07),
             exit: () => tone(400, 900, 0.3, 'triangle', 0.1),
             swap: () => tone(600, 600, 0.04, 'square', 0.04),
@@ -671,6 +763,9 @@
             game.crooks.forEach(updateCrook);
             if (game.shark) updateShark(game.shark);
             game.drips.forEach(updateDrip);
+            game.trapdoors.forEach(updateTrapdoor);
+            game.bats.forEach(updateBat);
+            game.kids.forEach(k => { if (onSpikes(k)) killKid(k); });
             collectItems();
 
             if (game.kids.every(k => k.exited)) {
@@ -995,6 +1090,48 @@
             return Math.round(Math.sin(shark.swim / 12) * 2);
         }
 
+        function updateTrapdoor(trap) {
+            if (--trap.t > 0) return;
+            if (trap.phase === 'closed') {
+                trap.phase = 'warn';
+                trap.t = CONFIG.trapWarnFrames;
+            } else if (trap.phase === 'warn') {
+                trap.phase = 'open';
+                trap.t = CONFIG.trapOpenFrames;
+                if (trapOnScreen(trap)) sfx.trap();
+            } else {
+                trap.phase = 'closed';
+                trap.t = CONFIG.trapClosedFrames;
+            }
+        }
+
+        function trapOnScreen(trap) {
+            const y = trap.r * TILE - game.camY;
+            return y > -TILE && y < VIEW_H;
+        }
+
+        // Bats flap across their room, swooping down to the floor and back up to the ceiling
+        function updateBat(bat) {
+            const speed = CONFIG.batSpeed + CONFIG.batSpeedPerRound * difficulty();
+            bat.anim++;
+            bat.swoop++;
+            const ahead = bat.dir > 0 ? bat.x + 8 : bat.x - 1;
+            if (isSolid(Math.floor(ahead / TILE), Math.floor((bat.y + 2) / TILE))) bat.dir *= -1;
+            bat.x += bat.dir * speed;
+            const depth = (1 - Math.cos(bat.swoop / CONFIG.batSwoopFrames * Math.PI * 2)) / 2;
+            bat.y = bat.ceiling + 2 + depth * 24;
+            const body = { x: bat.x + 1, y: bat.y + 1, w: 6, h: 3 };
+            game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
+        }
+
+        function onSpikes(kid) {
+            if (!isAlive(kid) || kid.climbing) return false;
+            const row = Math.floor((kid.y + kid.h - 1) / TILE);
+            const feet = { x: kid.x, y: kid.y + kid.h - 3, w: kid.w, h: 3 };
+            return columnsOf(kid).some(c => tileAt(c, row) === '^' &&
+                rectsOverlap(feet, { x: c * TILE + 1, y: row * TILE + 4, w: TILE - 2, h: 4 }));
+        }
+
         function updateDrip(drip) {
             if (drip.state === 'wait') {
                 if (--drip.t <= 0) {
@@ -1145,6 +1282,7 @@
                     if (ch === 'f') drawPicture(g, x - 2, y - 3);
                     if (ch === 'E') drawExit(g, x, y);
                     if (ch === 'R' || ch === 'L') drawSlide(g, ch, x, y);
+                    if (ch === '^') drawSpikes(g, x, y);
                 }
             }
         }
@@ -1162,9 +1300,21 @@
             g.fillRect(x + 3, y + 6, 1, 2);
         }
 
+        function drawSpikes(g, x, y) {
+            for (let i = 0; i < 2; i++) {
+                const sx = x + i * 4;
+                g.fillStyle = C.lightgrey;
+                g.fillRect(sx + 1, y + 4, 2, 4);
+                g.fillRect(sx, y + 6, 4, 2);
+                g.fillStyle = C.white;
+                g.fillRect(sx + 1, y + 3, 1, 1);
+            }
+        }
+
         const MINIMAP_COLORS = {
             ' ': C.blue, '#': C.red, '=': C.orange, 'W': C.orange, '%': C.brown, 'g': C.green, 'H': C.lightgrey,
-            'e': C.lightgreen, 'E': C.lightgreen, 'G': C.grey, 'D': C.orange, 'R': C.yellow, 'L': C.yellow
+            'e': C.lightgreen, 'E': C.lightgreen, 'G': C.grey, 'D': C.orange, 'R': C.yellow, 'L': C.yellow,
+            'T': C.lightred, '^': C.white
         };
 
         function buildMinimap() {
@@ -1204,6 +1354,7 @@
                 ctx.fillRect(left + Math.floor(x / scale), top + Math.floor(y / scale), 1, 2);
             };
             game.crooks.forEach(crook => dot(crook.x, crook.y, C.purple));
+            game.bats.forEach(bat => dot(bat.x + 4, bat.y, C.lightgrey));
             if (game.shark && game.shark.state !== 'hidden') dot(game.shark.x, game.shark.y - 4, C.lightred);
             game.kids.forEach((k, i) => {
                 if (k.exited || (i === game.active && !blink)) return;
@@ -1326,6 +1477,8 @@
             drawDynamicTiles();
             drawItems();
             game.drips.forEach(drawDrip);
+            game.trapdoors.forEach(drawTrapdoor);
+            game.bats.forEach(bat => drawSprite(Math.floor(bat.anim / 8) % 2 ? BAT_B : BAT_A, BAT_COLORS, bat.x, bat.y));
             game.crooks.forEach(crook => {
                 const sprite = Math.floor(crook.anim / 10) % 2 ? CROOK_B : CROOK_A;
                 drawSprite(sprite, CROOK_COLORS, crook.x - 1, crook.y, crook.dir < 0);
@@ -1373,6 +1526,26 @@
             ctx.fillStyle = C.lightgrey;
             if (tileTop + h >= visible - 0.5) ctx.fillRect(x, y + h - 2, TILE, 2);
             if (r === top) ctx.fillRect(x, y, TILE, 1);
+        }
+
+        function drawTrapdoor(trap) {
+            const x = trap.c0 * TILE, y = trap.r * TILE, w = (trap.c1 - trap.c0 + 1) * TILE;
+            if (trap.phase === 'open') {
+                // The two flaps hang down from the edges
+                ctx.fillStyle = C.orange;
+                ctx.fillRect(x, y, 2, TILE + 4);
+                ctx.fillRect(x + w - 2, y, 2, TILE + 4);
+                return;
+            }
+            const shake = trap.phase === 'warn' && Math.floor(trap.t / 3) % 2 ? 1 : 0;
+            ctx.fillStyle = C.orange;
+            ctx.fillRect(x, y + shake, w, TILE - 2);
+            ctx.fillStyle = C.lightgrey;
+            ctx.fillRect(x, y + shake, w, 1);
+            ctx.fillStyle = C.brown;
+            for (let i = 0; i < w; i += 4) ctx.fillRect(x + i, y + 1 + shake, 1, TILE - 3);
+            ctx.fillStyle = trap.phase === 'warn' ? C.lightred : C.darkgrey;
+            ctx.fillRect(x + w / 2 - 1, y + 1 + shake, 2, TILE - 3);
         }
 
         function drawDoorTile(c, r, x, y) {
