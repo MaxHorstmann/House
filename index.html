@@ -149,6 +149,7 @@
         const SCREEN_H = 200;
         const TILE = 8;
         const MAP_TOP = 16;      // The HUD takes the top 16 px; the level map is drawn below it
+        const VIEW_H = SCREEN_H - MAP_TOP;  // Visible part of the level; taller houses scroll
         const STEP_MS = 1000 / 60;
 
         const CONFIG = {
@@ -171,6 +172,8 @@
             dripFormFrames: 30,
             dripGravity: 0.12,
             gateSpeed: 0.05,       // Fraction of the gate opened or closed per frame
+            slideSpeed: 1.6,       // px per frame, both across and down
+            cameraEase: 0.12,      // Fraction of the distance to its target the camera moves per frame
             readyFrames: 90,
             completeFrames: 240,
             score: { coin: 100, key: 200, door: 100, exit: 500, level: 1000 }
@@ -185,12 +188,14 @@
         };
 
         // ==================== LEVELS ====================
-        // 40 x 23 tiles of 8 px.
+        // 40 tiles of 8 px wide. Level 1 is 23 rows tall and every level adds a 5-row floor.
         //   ' ' sky        '.' inside      '#' brick      '=' floor       '%' earth     'g' grass
         //   'H' ladder     'W' leaky pipe  'o' window     'f' picture     'e'/'E' exit door (top/bottom)
         //   'G' gate (open while any plate is pressed)    'p' pressure plate
         //   'D' locked door (opened with a key)           'K' key        '$' coin
         //   'C' crook      'S' shark hideout  '1'/'2' kid start positions
+        //   'R'/'L' slide going down to the right/left (one tile per row)
+        // Plates open the nearest gate; any key opens any locked door.
         const LEVELS = [
             {
                 name: 'THE OLD HOUSE',
@@ -219,10 +224,42 @@
                     '%%%#...E......$...D.........H....$..#%%%',
                     '%%%==================================%%%'
                 ]
+            },
+            {
+                name: 'THE SLIDES',
+                map: [
+                    '   #     S                          #   ',
+                    '   #    ###                         #   ',
+                    '   #    ###   1  2                  #   ',
+                    '   ===========W===========W======H===   ',
+                    '   #.............................H..#   ',
+                    '   #.......o....$......o......o..H..#   ',
+                    '   #.............................H..#   ',
+                    '   #................$.......$....H..#   ',
+                    '   =========L==========W=============   ',
+                    '   #.......L........G...............#   ',
+                    '   #......L.........G...o...$....o..#   ',
+                    '   #.....L..........G...............#   ',
+                    '   #....L......p.$..G....p.......$..#   ',
+                    '   ===========================H======   ',
+                    '   #..........................H.....#   ',
+                    '   #...o..f..o...........$....H.....#   ',
+                    '   #..........................H.....#   ',
+                    '   #......................C...H...$.#   ',
+                    '   =====W===========L================   ',
+                    '   #...............L................#   ',
+                    '   #.......o......L..$....o......o..#   ',
+                    '   #.............L..................#   ',
+                    '   #.K....$.....L.......C.........$.#   ',
+                    'ggg===================W=======H======ggg',
+                    '%%%#..............D...........H.....#%%%',
+                    '%%%#...e..........D...........H..$..#%%%',
+                    '%%%#...E....$.....D.....$.....H.....#%%%',
+                    '%%%==================================%%%'
+                ]
             }
         ];
         const COLS = 40;
-        const ROWS = 23;
 
         // ==================== SPRITES ====================
         // 8 x 14, facing right. Letters map to palette colors per character.
@@ -357,9 +394,11 @@
 
         // Static parts of the level (sky, walls, floors, ladders...) are drawn once into this canvas
         const bgCanvas = document.createElement('canvas');
-        bgCanvas.width = SCREEN_W;
-        bgCanvas.height = SCREEN_H;
         const bgCtx = bgCanvas.getContext('2d');
+
+        // The whole house at 1 px per tile, drawn in the top right corner of tall levels
+        const minimapCanvas = document.createElement('canvas');
+        const minimapCtx = minimapCanvas.getContext('2d');
 
         // ==================== STATE ====================
         const game = {
@@ -368,11 +407,13 @@
             score: 0,
             hiScore: Number(localStorage.getItem('house-hi')) || 0,
             lives: CONFIG.startLives,
-            round: 1,
+            round: 1,       // Laps through all the levels; every lap is faster
             levelIndex: 0,
             timer: 0,       // Frames left in the current ready/complete phase
             frame: 0,
             grid: [],
+            rows: 0,
+            camY: 0,        // World y at the top of the view
             kids: [],
             active: 0,
             crooks: [],
@@ -381,8 +422,8 @@
             keys: [],       // Keys lying in the level
             keysHeld: 0,    // Keys carried by the kids (shared)
             plates: [],
-            gateOpen: 0,    // 0 closed .. 1 open
-            doorOpen: false,
+            gates: [],      // { c, top, bottom, open: 0 closed .. 1 open }
+            doors: [],      // { c, top, bottom, open }
             drips: []
         };
 
@@ -391,7 +432,7 @@
 
         // ==================== MAP HELPERS ====================
         function tileAt(c, r) {
-            if (c < 0 || c >= COLS || r >= ROWS) return '#';
+            if (c < 0 || c >= COLS || r >= game.rows) return '#';
             if (r < 0) return ' ';
             return game.grid[r][c];
         }
@@ -401,12 +442,40 @@
                 case '#': case '=': case '%': case 'g': case 'W':
                     return true;
                 case 'G':
-                    return game.gateOpen < 0.7;
+                    return runAt(game.gates, c, r).open < 0.7;
                 case 'D':
-                    return !game.doorOpen;
+                    return !runAt(game.doors, c, r).open;
                 default:
                     return false;
             }
+        }
+
+        // Gates and doors are vertical runs of tiles
+        function runAt(runs, c, r) {
+            return runs.find(run => run.c === c && r >= run.top && r <= run.bottom);
+        }
+
+        function findRuns(ch) {
+            const runs = [];
+            for (let c = 0; c < COLS; c++) {
+                for (let r = 0; r < game.rows; r++) {
+                    if (game.grid[r][c] !== ch) continue;
+                    if (tileAt(c, r - 1) === ch) runs[runs.length - 1].bottom = r;
+                    else runs.push({ c, top: r, bottom: r, open: ch === 'G' ? 0 : false });
+                }
+            }
+            return runs;
+        }
+
+        function isSlide(c, r) {
+            const ch = tileAt(c, r);
+            return ch === 'R' || ch === 'L';
+        }
+
+        // y of a slide's surface at world x (inside the slide tile at column c, row r)
+        function slideSurface(c, r, x) {
+            const along = Math.min(TILE, Math.max(0, x - c * TILE));
+            return r * TILE + (tileAt(c, r) === 'R' ? along : TILE - along);
         }
 
         function isLadder(c, r) {
@@ -434,14 +503,11 @@
                 a.y + shrink < b.y + b.h && a.y + a.h - shrink > b.y;
         }
 
-        function tileRect(c, r) {
-            return { x: c * TILE, y: r * TILE, w: TILE, h: TILE };
-        }
-
         // ==================== LEVEL SETUP ====================
         function loadLevel() {
             const level = LEVELS[game.levelIndex];
             game.grid = level.map.map(row => row.split(''));
+            game.rows = game.grid.length;
             game.kids = [];
             game.crooks = [];
             game.shark = null;
@@ -450,10 +516,10 @@
             game.keysHeld = 0;
             game.plates = [];
             game.drips = [];
-            game.gateOpen = 0;
-            game.doorOpen = false;
+            game.gates = findRuns('G');
+            game.doors = findRuns('D');
 
-            for (let r = 0; r < ROWS; r++) {
+            for (let r = 0; r < game.rows; r++) {
                 for (let c = 0; c < COLS; c++) {
                     const ch = game.grid[r][c];
                     const x = c * TILE, y = r * TILE;
@@ -470,7 +536,7 @@
                         const home = { x: x + TILE / 2, y: y + TILE / 2 };
                         game.shark = { home, x: home.x, y: home.y, state: 'hidden', t: CONFIG.sharkDelay, face: 1, swim: 0 };
                     } else if (ch === 'p') {
-                        game.plates.push({ c, r, pressed: false });
+                        game.plates.push({ c, r, pressed: false, gate: nearestGate(c, r) });
                     } else if (ch === 'W') {
                         game.drips.push({ x: x + 3, top: y + TILE, state: 'wait', t: randomDripWait(), y: 0, vy: 0 });
                     }
@@ -482,19 +548,38 @@
                 }
             }
             game.active = 0;
+            game.camY = cameraTarget();
             drawBackground();
+            buildMinimap();
+        }
+
+        function nearestGate(c, r) {
+            let best = null, bestDist = Infinity;
+            for (const gate of game.gates) {
+                const dist = Math.hypot(gate.c - c, (gate.top + gate.bottom) / 2 - r);
+                if (dist < bestDist) {
+                    best = gate;
+                    bestDist = dist;
+                }
+            }
+            return best;
         }
 
         function makeKid(index, spawn) {
             return {
                 index, spawn, x: spawn.x, y: spawn.y, w: 6, h: 14, vx: 0, vy: 0, face: 1,
-                grounded: false, climbing: false, dead: 0, invulnerable: 0, exited: false, anim: 0
+                grounded: false, climbing: false, sliding: 0, dead: 0, invulnerable: 0, exited: false, anim: 0
             };
         }
 
         function randomDripWait() {
             const [min, max] = CONFIG.dripWait;
-            return (min + Math.random() * (max - min)) / (1 + 0.25 * (game.round - 1));
+            return (min + Math.random() * (max - min)) / (1 + 0.25 * difficulty());
+        }
+
+        // 0 on level 1 of the first lap, rising a little every level and a lot every lap
+        function difficulty() {
+            return game.round - 1 + game.levelIndex * 0.2;
         }
 
         function startGame() {
@@ -502,10 +587,19 @@
             game.lives = CONFIG.startLives;
             game.round = 1;
             game.levelIndex = 0;
-            startRound();
+            startLevel();
         }
 
-        function startRound() {
+        function nextLevel() {
+            game.levelIndex++;
+            if (game.levelIndex >= LEVELS.length) {
+                game.levelIndex = 0;
+                game.round++;
+            }
+            startLevel();
+        }
+
+        function startLevel() {
             loadLevel();
             game.state = 'play';
             game.timer = CONFIG.readyFrames;
@@ -547,6 +641,7 @@
             die: () => tone(700, 60, 0.7, 'sawtooth', 0.07),
             exit: () => tone(400, 900, 0.3, 'triangle', 0.1),
             swap: () => tone(600, 600, 0.04, 'square', 0.04),
+            slide: () => tone(900, 200, 0.5, 'triangle', 0.08),
             shark: () => [82, 87, 82, 87].forEach((f, i) => tone(f, f, 0.2, 'triangle', 0.15, i * 0.25)),
             complete: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'square', 0.06, i * 0.15))
         };
@@ -560,11 +655,9 @@
                 } else {
                     updatePlay();
                 }
+                updateCamera();
             } else if (game.state === 'complete') {
-                if (--game.timer <= 0) {
-                    game.round++;
-                    startRound();
-                }
+                if (--game.timer <= 0) nextLevel();
             }
             queued.jump = queued.up = queued.switch = false;
         }
@@ -574,7 +667,7 @@
 
             game.kids.forEach((kid, i) => updateKid(kid, i === game.active ? input : null));
             updatePlates();
-            updateGate();
+            game.gates.forEach(updateGate);
             game.crooks.forEach(updateCrook);
             if (game.shark) updateShark(game.shark);
             game.drips.forEach(updateDrip);
@@ -582,11 +675,24 @@
 
             if (game.kids.every(k => k.exited)) {
                 game.score += CONFIG.score.level;
+                game.lives++;
                 saveHiScore();
                 sfx.complete();
                 game.state = 'complete';
                 game.timer = CONFIG.completeFrames;
             }
+        }
+
+        function cameraTarget() {
+            const active = game.kids[game.active];
+            const kid = active.exited ? game.kids.find(k => !k.exited) || active : active;
+            const target = kid.y + kid.h / 2 - VIEW_H / 2;
+            return Math.max(0, Math.min(game.rows * TILE - VIEW_H, target));
+        }
+
+        function updateCamera() {
+            const dy = cameraTarget() - game.camY;
+            game.camY = Math.abs(dy) < 0.5 ? cameraTarget() : game.camY + dy * CONFIG.cameraEase;
         }
 
         function switchKid() {
@@ -603,6 +709,10 @@
                 return;
             }
             if (kid.invulnerable > 0) kid.invulnerable--;
+            if (kid.sliding || startSlide(kid)) {
+                slide(kid);
+                return;
+            }
 
             const c = controls || { left: false, right: false, up: false, down: false };
             const wantsJump = controls && queued.jump;
@@ -651,6 +761,50 @@
             kid.vy = Math.min(kid.vy + CONFIG.gravity, CONFIG.maxFallSpeed);
             moveX(kid, kid.vx);
             moveY(kid, kid.vy);
+            updateCheckpoint(kid);
+        }
+
+        // A kid respawns where they first set foot on their current floor
+        function updateCheckpoint(kid) {
+            if (!kid.grounded) return;
+            const feetRow = Math.round((kid.y + kid.h) / TILE);
+            if (feetRow === kid.checkpointRow) return;
+            const under = columnsOf(kid).map(c => tileAt(c, feetRow));
+            if (!under.every(ch => '=%gW'.includes(ch))) return;
+            kid.checkpointRow = feetRow;
+            kid.spawn = { x: kid.x, y: kid.y };
+        }
+
+        // Slides catch kids whose feet reach the slide's surface
+        function startSlide(kid) {
+            if (kid.climbing || kid.vy < 0) return false;
+            const cx = kid.x + kid.w / 2;
+            const feet = kid.y + kid.h;
+            const c = Math.floor(cx / TILE), r = Math.floor(feet / TILE);
+            if (!isSlide(c, r) || feet < slideSurface(c, r, cx) - 2) return false;
+            kid.sliding = tileAt(c, r) === 'R' ? 1 : -1;
+            kid.face = kid.sliding;
+            kid.vx = kid.vy = 0;
+            sfx.slide();
+            return true;
+        }
+
+        function slide(kid) {
+            kid.grounded = false;
+            kid.anim = 0;
+            const cx = kid.x + kid.w / 2 + kid.sliding * CONFIG.slideSpeed;
+            const c = Math.floor(cx / TILE);
+            const feetRow = Math.floor((kid.y + kid.h) / TILE);
+            const r = [feetRow, feetRow + 1, feetRow - 1].find(row => isSlide(c, row));
+            if (r === undefined) {
+                // Off the end of the slide: drop onto the floor below
+                kid.sliding = 0;
+                kid.vx = 0;
+                moveY(kid, 1);
+                return;
+            }
+            kid.x = cx - kid.w / 2;
+            kid.y = slideSurface(c, r, cx) - kid.h;
         }
 
         function climb(kid, dy, col) {
@@ -727,6 +881,7 @@
             if (!isAlive(kid) || kid.invulnerable > 0) return;
             kid.dead = CONFIG.deathFrames;
             kid.climbing = false;
+            kid.sliding = 0;
             game.lives--;
             sfx.die();
         }
@@ -753,25 +908,19 @@
             }
         }
 
-        function updateGate() {
-            const open = game.plates.some(p => p.pressed);
-            if (open) {
-                game.gateOpen = Math.min(1, game.gateOpen + CONFIG.gateSpeed);
+        function updateGate(gate) {
+            if (game.plates.some(p => p.pressed && p.gate === gate)) {
+                gate.open = Math.min(1, gate.open + CONFIG.gateSpeed);
                 return;
             }
             // The gate won't come down on a kid standing in the gateway
-            const blocked = game.kids.some(k => isAlive(k) && gateTiles().some(t => rectsOverlap(k, tileRect(t.c, t.r))));
-            if (!blocked) game.gateOpen = Math.max(0, game.gateOpen - CONFIG.gateSpeed);
-        }
-
-        function gateTiles() {
-            const tiles = [];
-            game.grid.forEach((row, r) => row.forEach((ch, c) => { if (ch === 'G') tiles.push({ c, r }); }));
-            return tiles;
+            const gateway = { x: gate.c * TILE, y: gate.top * TILE, w: TILE, h: (gate.bottom - gate.top + 1) * TILE };
+            const blocked = game.kids.some(k => isAlive(k) && rectsOverlap(k, gateway));
+            if (!blocked) gate.open = Math.max(0, gate.open - CONFIG.gateSpeed);
         }
 
         function updateCrook(crook) {
-            const speed = CONFIG.crookSpeed + CONFIG.crookSpeedPerRound * (game.round - 1);
+            const speed = CONFIG.crookSpeed + CONFIG.crookSpeedPerRound * difficulty();
             // Now and then the crook turns around for no reason
             if (Math.random() < 0.004) crook.dir *= -1;
             const oldX = crook.x;
@@ -810,7 +959,7 @@
             const active = game.kids[game.active];
             const target = isAlive(active) ? active : game.kids.find(isAlive);
             if (!target) return;
-            const speed = CONFIG.sharkSpeed + CONFIG.sharkSpeedPerRound * (game.round - 1);
+            const speed = CONFIG.sharkSpeed + CONFIG.sharkSpeedPerRound * difficulty();
             swimTowards(shark, target.x + target.w / 2, target.y + target.h / 2, speed);
             const body = sharkBody(shark);
             for (const kid of game.kids) {
@@ -896,15 +1045,14 @@
                     return false;
                 });
 
-                if (!game.doorOpen && game.keysHeld > 0) {
-                    const reach = { x: kid.x - 2, y: kid.y, w: kid.w + 4, h: kid.h };
-                    const touchesDoor = game.grid.some((row, r) => row.some((ch, c) => ch === 'D' && rectsOverlap(reach, tileRect(c, r))));
-                    if (touchesDoor) {
-                        game.doorOpen = true;
-                        game.keysHeld--;
-                        game.score += CONFIG.score.door;
-                        sfx.door();
-                    }
+                const reach = { x: kid.x - 2, y: kid.y, w: kid.w + 4, h: kid.h };
+                const door = game.keysHeld > 0 && game.doors.find(d => !d.open && rectsOverlap(reach,
+                    { x: d.c * TILE, y: d.top * TILE, w: TILE, h: (d.bottom - d.top + 1) * TILE }));
+                if (door) {
+                    door.open = true;
+                    game.keysHeld--;
+                    game.score += CONFIG.score.door;
+                    sfx.door();
                 }
 
                 const kidCol = Math.floor((kid.x + kid.w / 2) / TILE);
@@ -970,37 +1118,98 @@
 
         function drawBackground() {
             const g = bgCtx;
+            bgCanvas.width = SCREEN_W;
+            bgCanvas.height = game.rows * TILE;
             g.fillStyle = C.black;
-            g.fillRect(0, 0, SCREEN_W, SCREEN_H);
-            for (let r = 0; r < ROWS; r++) {
+            g.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+            for (let r = 0; r < game.rows; r++) {
                 for (let c = 0; c < COLS; c++) {
-                    drawTile(g, game.grid[r][c], c, r, c * TILE, MAP_TOP + r * TILE);
+                    drawTile(g, game.grid[r][c], c, r, c * TILE, r * TILE);
                 }
-            }
-            // Sky above the HUD line
-            g.fillStyle = C.blue;
-            for (let c = 0; c < COLS; c++) {
-                if (game.grid[0][c] === ' ') g.fillRect(c * TILE, MAP_TOP - 1, TILE, 1);
             }
             // Moon
             g.fillStyle = C.yellow;
             g.beginPath();
-            g.arc(300, MAP_TOP + 11, 7, 0, Math.PI * 2);
+            g.arc(300, 11, 7, 0, Math.PI * 2);
             g.fill();
             g.fillStyle = C.blue;
             g.beginPath();
-            g.arc(296, MAP_TOP + 9, 6, 0, Math.PI * 2);
+            g.arc(296, 9, 6, 0, Math.PI * 2);
             g.fill();
             // Decorations that span several tiles
-            for (let r = 0; r < ROWS; r++) {
+            for (let r = 0; r < game.rows; r++) {
                 for (let c = 0; c < COLS; c++) {
                     const ch = game.grid[r][c];
-                    const x = c * TILE, y = MAP_TOP + r * TILE;
+                    const x = c * TILE, y = r * TILE;
                     if (ch === 'o') drawWindow(g, x - 4, y - 4);
                     if (ch === 'f') drawPicture(g, x - 2, y - 3);
                     if (ch === 'E') drawExit(g, x, y);
+                    if (ch === 'R' || ch === 'L') drawSlide(g, ch, x, y);
                 }
             }
+        }
+
+        function drawSlide(g, ch, x, y) {
+            for (let i = 0; i < TILE; i++) {
+                const sx = x + (ch === 'R' ? i : TILE - 1 - i);
+                g.fillStyle = C.yellow;
+                g.fillRect(sx, y + i, 1, 1);
+                g.fillStyle = C.orange;
+                g.fillRect(sx, y + i + 1, 1, 2);
+            }
+            // Support post
+            g.fillStyle = C.darkgrey;
+            g.fillRect(x + 3, y + 6, 1, 2);
+        }
+
+        const MINIMAP_COLORS = {
+            ' ': C.blue, '#': C.red, '=': C.orange, 'W': C.orange, '%': C.brown, 'g': C.green, 'H': C.lightgrey,
+            'e': C.lightgreen, 'E': C.lightgreen, 'G': C.grey, 'D': C.orange, 'R': C.yellow, 'L': C.yellow
+        };
+
+        function buildMinimap() {
+            minimapCanvas.width = COLS;
+            minimapCanvas.height = game.rows;
+            for (let r = 0; r < game.rows; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    minimapCtx.fillStyle = MINIMAP_COLORS[game.grid[r][c]] || C.black;
+                    minimapCtx.fillRect(c, r, 1, 1);
+                }
+            }
+        }
+
+        // Only tall houses that scroll get a minimap
+        function drawMinimap() {
+            if (game.rows * TILE <= VIEW_H) return;
+            const w = COLS, h = game.rows;
+            const left = SCREEN_W - w - 3, top = MAP_TOP + 3;
+            const scale = TILE;
+            // Fade the minimap while the kid you control is underneath it
+            const kid = game.kids[game.active];
+            const kidScreen = { x: kid.x, y: kid.y - game.camY + MAP_TOP, w: kid.w, h: kid.h };
+            ctx.globalAlpha = rectsOverlap(kidScreen, { x: left - 4, y: top - 4, w: w + 8, h: h + 8 }) ? 0.3 : 0.9;
+            ctx.fillStyle = C.lightblue;
+            ctx.fillRect(left - 1, top - 1, w + 2, h + 2);
+            ctx.drawImage(minimapCanvas, left, top);
+            // The part of the house on screen
+            ctx.fillStyle = C.white;
+            const vy = top + Math.round(game.camY / scale), vh = Math.round(VIEW_H / scale);
+            ctx.fillRect(left, vy, w, 1);
+            ctx.fillRect(left, vy + vh - 1, w, 1);
+            ctx.fillRect(left, vy, 1, vh);
+            ctx.fillRect(left + w - 1, vy, 1, vh);
+            const blink = Math.floor(game.frame / 10) % 2 === 0;
+            const dot = (x, y, color) => {
+                ctx.fillStyle = color;
+                ctx.fillRect(left + Math.floor(x / scale), top + Math.floor(y / scale), 1, 2);
+            };
+            game.crooks.forEach(crook => dot(crook.x, crook.y, C.purple));
+            if (game.shark && game.shark.state !== 'hidden') dot(game.shark.x, game.shark.y - 4, C.lightred);
+            game.kids.forEach((k, i) => {
+                if (k.exited || (i === game.active && !blink)) return;
+                dot(k.x + k.w / 2, k.y, KID_COLORS[k.index].c);
+            });
+            ctx.globalAlpha = 1;
         }
 
         function drawTile(g, ch, c, r, x, y) {
@@ -1106,9 +1315,14 @@
         }
 
         function render() {
-            ctx.drawImage(bgCanvas, 0, 0);
+            ctx.fillStyle = C.black;
+            ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
             ctx.save();
-            ctx.translate(0, MAP_TOP);
+            ctx.beginPath();
+            ctx.rect(0, MAP_TOP, SCREEN_W, VIEW_H);
+            ctx.clip();
+            ctx.translate(0, MAP_TOP - Math.round(game.camY));
+            ctx.drawImage(bgCanvas, 0, 0);
             drawDynamicTiles();
             drawItems();
             game.drips.forEach(drawDrip);
@@ -1120,17 +1334,19 @@
             const shark = game.shark;
             if (shark && shark.state !== 'hidden') drawSprite(SHARK, SHARK_COLORS, shark.x - 12, shark.y - 7 + sharkBob(shark), shark.face < 0, false, 24);
             ctx.restore();
+            drawMinimap();
             drawHud();
             drawOverlay();
         }
 
         function drawDynamicTiles() {
-            for (let r = 0; r < ROWS; r++) {
+            const r0 = Math.floor(game.camY / TILE), r1 = Math.min(game.rows - 1, r0 + VIEW_H / TILE + 1);
+            for (let r = r0; r <= r1; r++) {
                 for (let c = 0; c < COLS; c++) {
                     const ch = game.grid[r][c];
                     const x = c * TILE, y = r * TILE;
                     if (ch === 'G') drawGateTile(c, r, x, y);
-                    if (ch === 'D' && !game.doorOpen) drawDoorTile(c, r, x, y);
+                    if (ch === 'D' && !runAt(game.doors, c, r).open) drawDoorTile(c, r, x, y);
                 }
             }
             for (const plate of game.plates) {
@@ -1144,12 +1360,9 @@
 
         // The gate's bars slide up into the ceiling as it opens
         function drawGateTile(c, r, x, y) {
-            let top = r;
-            while (tileAt(c, top - 1) === 'G') top--;
-            let bottom = r;
-            while (tileAt(c, bottom + 1) === 'G') bottom++;
+            const { top, bottom, open } = runAt(game.gates, c, r);
             const height = (bottom - top + 1) * TILE;
-            const visible = height * (1 - game.gateOpen * 0.9);
+            const visible = height * (1 - open * 0.9);
             const tileTop = (r - top) * TILE;
             const h = Math.min(TILE, visible - tileTop);
             if (h <= 0) return;
@@ -1230,6 +1443,8 @@
             if (kid.climbing) {
                 sprite = KID_CLIMB;
                 flip = Math.floor(kid.anim / 8) % 2 === 1;
+            } else if (kid.sliding) {
+                sprite = KID_STAND;
             } else if (!kid.grounded) {
                 sprite = KID_WALK;
             } else if (kid.anim > 0) {
@@ -1252,13 +1467,15 @@
             ctx.fillStyle = C.black;
             ctx.fillRect(0, 0, SCREEN_W, MAP_TOP - 1);
             const pad = n => String(n).padStart(6, '0');
-            drawText(ctx, 'SCORE', 8, 4, C.lightblue);
-            drawText(ctx, pad(game.score), 44, 4, C.white);
-            drawText(ctx, 'HI', 124, 4, C.lightblue);
-            drawText(ctx, pad(game.hiScore), 142, 4, C.white);
-            drawText(ctx, 'LIVES', 222, 4, C.lightblue);
-            drawText(ctx, String(Math.max(0, game.lives)), 258, 4, C.white);
-            for (let i = 0; i < game.keysHeld; i++) drawKey(ctx, 276 + i * 10, 5);
+            drawText(ctx, 'SCORE', 6, 4, C.lightblue);
+            drawText(ctx, pad(game.score), 40, 4, C.white);
+            drawText(ctx, 'HI', 90, 4, C.lightblue);
+            drawText(ctx, pad(game.hiScore), 106, 4, C.white);
+            drawText(ctx, 'LEVEL', 158, 4, C.lightblue);
+            drawText(ctx, String(game.levelIndex + 1), 192, 4, C.white);
+            drawText(ctx, 'LIVES', 214, 4, C.lightblue);
+            drawText(ctx, String(Math.max(0, game.lives)), 248, 4, C.white);
+            for (let i = 0; i < game.keysHeld; i++) drawKey(ctx, 266 + i * 10, 5);
         }
 
         function drawPanel(y, h) {
@@ -1283,7 +1500,7 @@
                 if (blink) drawCentered(startText, 154, C.yellow);
             } else if (game.state === 'play' && game.timer > 0) {
                 drawPanel(76, 44);
-                drawCentered(`ROUND ${game.round}`, 84, C.yellow);
+                drawCentered(`LEVEL ${game.levelIndex + 1}` + (game.round > 1 ? ` - LAP ${game.round}` : ''), 84, C.yellow);
                 drawCentered(LEVELS[game.levelIndex].name, 96, C.white);
                 drawCentered('GET READY!', 108, C.lightgrey);
             } else if (game.state === 'play' && game.paused) {
@@ -1291,9 +1508,10 @@
                 drawCentered('PAUSED', 94, C.yellow);
             } else if (game.state === 'complete') {
                 drawPanel(76, 44);
-                drawCentered('WELL DONE!', 84, C.yellow);
+                const lastLevel = game.levelIndex === LEVELS.length - 1;
+                drawCentered(lastLevel ? 'YOU BEAT THE HOUSE!' : 'WELL DONE!', 84, C.yellow);
                 drawCentered('BOTH KIDS ESCAPED', 96, C.white);
-                drawCentered('NEXT ROUND IS FASTER', 108, C.lightgrey);
+                drawCentered(lastLevel ? 'NEXT LAP IS FASTER' : 'EXTRA LIFE!', 108, C.lightgrey);
             } else if (game.state === 'over') {
                 drawPanel(76, 44);
                 drawCentered('GAME OVER', 84, C.lightred);
@@ -1354,6 +1572,8 @@
                 releaseAll();
             } else if (key === 'm') {
                 muted = !muted;
+            } else if (key === 'n' && (game.state === 'play' || game.state === 'complete')) {
+                nextLevel();  // Undocumented: skip the level while testing
             }
         });
 

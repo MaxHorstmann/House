@@ -1,6 +1,6 @@
 ### House
 
-A retro platform game for the browser, in the style of 1980s Commodore 64 games: get two kids out of an old house, from the roof down to the basement exit.
+A retro platform game for the browser, in the style of 1980s Commodore 64 games: get two kids out of an old house, from the roof down to the basement exit. The house grows taller with every level.
 
 ### Play it!
 
@@ -13,7 +13,10 @@ https://maxhorstmann.net/House/
 - Grab the **key** to open the locked door. Coins are worth extra points.
 - Watch out for the crook and the water dripping from leaky pipes. Each hit costs a life.
 - A shark in a pink tutu swims out of the chimney and chases the kid you control, straight through walls and floors. It gets faster every round.
-- After both kids escape, the next round is faster.
+- Slides carry the kids down to the floor below, one way only.
+- Every level adds another floor to the house. Tall houses scroll and show a map of the whole house in the top right corner.
+- Clearing a level earns an extra life. If a kid is caught, they come back where they first stepped onto their current floor.
+- After the last level, the game starts over from level 1 and is faster.
 
 | Action | Keyboard | Touch |
 | --- | --- | --- |
