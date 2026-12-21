@@ -184,6 +184,9 @@
             elevatorWait: 60,      // Frames the elevator waits at each floor
             ratSpeed: 1.1,
             ratSpeedPerRound: 0.1,
+            barrelSpeed: 1,
+            barrelSpeedPerRound: 0.1,
+            barrelEvery: [150, 270], // Frames between barrels from one rack
             spiderWait: [90, 180], // Frames a spider rests at the top or bottom of its thread
             spiderDropSpeed: 2,
             spiderClimbSpeed: 0.4,
@@ -218,6 +221,7 @@
         //   'T' trapdoor (part of a floor; opens now and then)  '^' spikes     'B' bat
         //   '<'/'>' conveyor belt floor moving left/right    'A' spider on a thread
         //   'v' elevator shaft (2 tiles wide; the elevator stops at every floor)   'r' rat
+        //   'b' barrel rack (rolls barrels towards the middle of the house; they fall through holes)
         // Plates open the nearest gate; any key opens any locked door.
         const LEVELS = [
             {
@@ -409,6 +413,59 @@
                     '%%%#..H.......$.....D.....$......E..#%%%',
                     '%%%==================================%%%'
                 ]
+            },
+            {
+                name: 'BARREL TROUBLE',
+                map: [
+                    '   #     S                          #   ',
+                    '   #    ###                         #   ',
+                    '   #    ###   1  2                  #   ',
+                    '   ===================W=======H======   ',
+                    '   #..........................H.....#   ',
+                    '   #.....o..............o.....H...$.#   ',
+                    '   #..........................H.....#   ',
+                    '   #b...............$.....$...H.....#   ',
+                    '   =========H========================   ',
+                    '   #........H.....A.....G...........#   ',
+                    '   #.$......H...o.......G...o.......#   ',
+                    '   #........H...........G...........#   ',
+                    '   #...p....H.......$...G.....p...$.#   ',
+                    '   ===========W==================H===   ',
+                    '   #.............................H..#   ',
+                    '   #....o...........B....o.......H..#   ',
+                    '   #.............................H..#   ',
+                    '   #.............$.............$.H..#   ',
+                    '   ======H====<<<<<<<<<<<<<<<========   ',
+                    '   #.....H..........................#   ',
+                    '   #.....H....o.........f..o........#   ',
+                    '   #.....H..........................#   ',
+                    '   #b....H......$.........$.......K.#   ',
+                    '   =========W=======TT========H======   ',
+                    '   #..........................H.....#   ',
+                    '   #..$.......o...........o...H.....#   ',
+                    '   #..........................H.....#   ',
+                    '   #..............r...$.......H....b#   ',
+                    '   ======L============W==============   ',
+                    '   #....L...........................#   ',
+                    '   #...L....o...........B...o.......#   ',
+                    '   #..L.............................#   ',
+                    '   #.L.........^^...$.......$.......#   ',
+                    '   =======================W=====H====   ',
+                    '   #............................H...#   ',
+                    '   #.....o..................o...H.$.#   ',
+                    '   #............................H...#   ',
+                    '   #b.......r....$.........$....H...#   ',
+                    '   =============W=====H==============   ',
+                    '   #..................H.............#   ',
+                    '   #....$.....o.......H.......o.....#   ',
+                    '   #..................H.............#   ',
+                    '   #........C.........H...$.........#   ',
+                    'ggg===H==============================ggg',
+                    '%%%#..H.............D...............#%%%',
+                    '%%%#..H..$..........D............e..#%%%',
+                    '%%%#..H.......$.....D.....$......E..#%%%',
+                    '%%%==================================%%%'
+                ]
             }
         ];
         const COLS = 40;
@@ -554,6 +611,25 @@
             't.gggggg.',
             '...l.l...'
         ];
+        const BARREL_A = [
+            '..ooo..',
+            '.onyno.',
+            'onnynno',
+            'oyyyyyo',
+            'onnynno',
+            '.onyno.',
+            '..ooo..'
+        ];
+        const BARREL_B = [
+            '..ooo..',
+            '.ynnny.',
+            'onynyno',
+            'onnynno',
+            'onynyno',
+            '.ynnny.',
+            '..ooo..'
+        ];
+        const BARREL_COLORS = { o: C.brown, n: C.orange, y: C.yellow };
         const RAT_COLORS = { g: C.grey, e: C.red, n: C.lightred, t: C.lightgrey, l: C.darkgrey };
         const BAT_COLORS = { w: C.grey, b: C.lightgrey, r: C.red };
         const CROOK_COLORS = { d: C.darkgrey, s: C.lightred, e: C.black, g: C.grey, p: C.purple, o: C.brown, n: C.orange };
@@ -623,7 +699,9 @@
             bats: [],
             spiders: [],    // { x, top, bottom, y, state: up | drop | down | climb, t }
             elevators: [],  // { x, y, stops: [y...], at, dir, wait }
-            rats: []
+            rats: [],
+            racks: [],    // { x, y, dir, t } barrel racks
+            barrels: []   // { x, y, w, h, dir, vy, anim }
         };
 
         const input = { left: false, right: false, up: false, down: false };
@@ -720,6 +798,8 @@
             game.bats = [];
             game.spiders = [];
             game.rats = [];
+            game.racks = [];
+            game.barrels = [];
             game.elevators = findElevators();
             game.trapdoors = findTrapdoors();
             game.gates = findRuns('G');
@@ -747,6 +827,8 @@
                         game.bats.push({ x: x, y: y, ceiling: ceilingAbove(c, r), dir: c < COLS / 2 ? 1 : -1, swoop: r * 37 % 100, anim: 0 });
                     } else if (ch === 'r') {
                         game.rats.push({ x: x, y: y + TILE - 4, w: 8, h: 4, dir: c < COLS / 2 ? 1 : -1, anim: 0 });
+                    } else if (ch === 'b') {
+                        game.racks.push({ x, y: y + TILE, dir: c < COLS / 2 ? 1 : -1, t: 60 + c * 13 % 120 });
                     } else if (ch === 'A') {
                         const top = ceilingAbove(c, r);
                         game.spiders.push({ x: x, top, bottom: floorBelow(c, r) - 12, y: top, state: 'up', t: 40 + c * 7 % 90 });
@@ -754,7 +836,7 @@
                         game.drips.push({ x: x + 3, top: y + TILE, state: 'wait', t: randomDripWait(), y: 0, vy: 0 });
                     }
                     // Entities sit on the background of the tile to their left
-                    if ('12$KCSpBAr'.includes(ch)) {
+                    if ('12$KCSpBArb'.includes(ch)) {
                         const left = game.grid[r][c - 1];
                         game.grid[r][c] = left === ' ' ? ' ' : '.';
                     }
@@ -1015,6 +1097,7 @@
             door: () => tone(180, 90, 0.35, 'sawtooth', 0.05),
             gate: () => tone(120, 200, 0.2, 'sawtooth', 0.03),
             trap: () => tone(300, 60, 0.25, 'sawtooth', 0.04),
+            crash: () => tone(220, 50, 0.2, 'sawtooth', 0.05),
             die: () => tone(700, 60, 0.7, 'sawtooth', 0.07),
             exit: () => tone(400, 900, 0.3, 'triangle', 0.1),
             swap: () => tone(600, 600, 0.04, 'square', 0.04),
@@ -1059,6 +1142,9 @@
             game.bats.forEach(updateBat);
             game.spiders.forEach(updateSpider);
             game.rats.forEach(updateRat);
+            game.racks.forEach(updateRack);
+            game.barrels.forEach(updateBarrel);
+            game.barrels = game.barrels.filter(b => !b.broken);
             game.kids.forEach(k => { if (onSpikes(k)) killKid(k); });
             collectItems();
 
@@ -1475,6 +1561,40 @@
             game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
         }
 
+        function updateRack(rack) {
+            if (--rack.t > 0) return;
+            rack.t = randomBetween(CONFIG.barrelEvery);
+            game.barrels.push({ x: rack.x + (rack.dir > 0 ? TILE : -7), y: rack.y - 7, w: 7, h: 7, dir: rack.dir, vy: 0, anim: 0 });
+        }
+
+        // Barrels roll along the floor, drop through any hole (ladders too) and keep
+        // rolling the same way on the floor below. They break against walls.
+        function updateBarrel(barrel) {
+            const speed = CONFIG.barrelSpeed + CONFIG.barrelSpeedPerRound * difficulty();
+            const col = Math.floor((barrel.x + barrel.w / 2) / TILE);
+            const feet = barrel.y + barrel.h;
+            if (barrel.vy === 0 && feet % TILE === 0 && isSolid(col, feet / TILE)) {
+                barrel.x += barrel.dir * speed;
+                barrel.anim++;
+                if (rectHitsSolid(barrel.x, barrel.y, barrel.w, barrel.h)) {
+                    barrel.broken = true;
+                    if (Math.abs(barrel.y - game.camY - VIEW_H / 2) < VIEW_H / 2) sfx.crash();
+                }
+            } else {
+                barrel.vy = Math.min(barrel.vy + CONFIG.gravity, CONFIG.maxFallSpeed);
+                const row = Math.floor((feet + barrel.vy) / TILE);
+                if (isSolid(col, row) && feet <= row * TILE) {
+                    barrel.y = row * TILE - barrel.h;
+                    barrel.vy = 0;
+                } else {
+                    barrel.y += barrel.vy;
+                }
+                if (barrel.y > game.rows * TILE) barrel.broken = true;
+            }
+            const body = { x: barrel.x + 1, y: barrel.y + 1, w: barrel.w - 2, h: barrel.h - 1 };
+            game.kids.forEach(k => { if (rectsOverlap(k, body)) killKid(k); });
+        }
+
         // Spiders rest at the ceiling, drop fast on their thread, then slowly climb back up
         function updateSpider(spider) {
             if (spider.state === 'up' || spider.state === 'down') {
@@ -1733,6 +1853,7 @@
             game.bats.forEach(bat => dot(bat.x + 4, bat.y, C.lightgrey));
             game.spiders.forEach(spider => dot(spider.x + 3, spider.y, C.purple));
             game.rats.forEach(rat => dot(rat.x + 4, rat.y - 4, C.grey));
+            game.barrels.forEach(b => dot(b.x + 3, b.y - 1, C.orange));
             game.elevators.forEach(e => {
                 ctx.fillStyle = C.white;
                 ctx.fillRect(left + e.x / scale, top + Math.floor(e.y / scale), 2, 1);
@@ -1883,6 +2004,13 @@
             game.bats.forEach(bat => drawSprite(Math.floor(bat.anim / 8) % 2 ? BAT_B : BAT_A, BAT_COLORS, bat.x, bat.y));
             game.spiders.forEach(drawSpider);
             game.elevators.forEach(drawElevator);
+            game.racks.forEach(rack => {
+                const x = rack.dir > 0 ? rack.x - 4 : rack.x - 2;
+                drawSprite(BARREL_A, BARREL_COLORS, x, rack.y - 7, false, false, 7);
+                drawSprite(BARREL_A, BARREL_COLORS, x + 7, rack.y - 7, false, false, 7);
+                drawSprite(BARREL_A, BARREL_COLORS, x + 3.5, rack.y - 14, false, false, 7);
+            });
+            game.barrels.forEach(b => drawSprite(Math.floor(b.anim / 4) % 2 ? BARREL_B : BARREL_A, BARREL_COLORS, b.x, b.y, false, false, 7));
             game.rats.forEach(rat => drawSprite(Math.floor(rat.anim / 6) % 2 ? RAT_B : RAT_A, RAT_COLORS, rat.x, rat.y, rat.dir < 0, false, 9));
             game.crooks.forEach(crook => {
                 const sprite = Math.floor(crook.anim / 10) % 2 ? CROOK_B : CROOK_A;
